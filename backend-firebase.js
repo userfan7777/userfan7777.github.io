@@ -1,6 +1,7 @@
 // Conecta la app con Firebase (Auth con Google + Firestore). El resto de la app no sabe nada de Firebase.
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-import { getAuth, onAuthStateChanged, signInWithPopup, signInWithRedirect, GoogleAuthProvider, signOut, setPersistence, browserLocalPersistence }
+import { getAuth, onAuthStateChanged, signInWithPopup, signInWithRedirect, GoogleAuthProvider, signOut, setPersistence, browserLocalPersistence,
+  createUserWithEmailAndPassword, signInWithEmailAndPassword, updateProfile, sendPasswordResetEmail }
   from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import { getFirestore, doc, getDoc, setDoc, updateDoc, collection, query, where, orderBy, limitToLast, onSnapshot, addDoc, serverTimestamp, writeBatch }
   from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
@@ -26,16 +27,38 @@ if (!configValida(firebaseConfig)) {
   function errorAmable(e) {
     const c = e && e.code;
     if (c === "auth/unauthorized-domain") return new Error("Este dominio no está autorizado: agrégalo en Firebase → Authentication → Configuración → Dominios autorizados.");
-    if (c === "auth/operation-not-allowed") return new Error("El acceso con Google no está activado: actívalo en Firebase → Authentication → Método de acceso.");
+    if (c === "auth/operation-not-allowed") return new Error("Ese método de acceso no está activado: actívalo en Firebase → Authentication → Método de acceso (Google y/o Correo/contraseña).");
+    if (c === "auth/email-already-in-use") return new Error("Ese correo ya tiene cuenta: usa Entrar (o Olvidé mi contraseña).");
+    if (c === "auth/invalid-credential" || c === "auth/wrong-password" || c === "auth/user-not-found" || c === "auth/invalid-login-credentials") return new Error("Correo o contraseña incorrectos.");
+    if (c === "auth/weak-password") return new Error("La contraseña es muy débil (mínimo 6 caracteres).");
+    if (c === "auth/invalid-email") return new Error("Ese correo no es válido.");
+    if (c === "auth/too-many-requests") return new Error("Demasiados intentos: espera unos minutos.");
+    if (c === "auth/network-request-failed") return new Error("Sin conexión: revisa tu internet.");
     if (c === "auth/popup-closed-by-user" || c === "auth/cancelled-popup-request") return new Error("Se cerró la ventana de Google antes de terminar.");
     if (c === "permission-denied") return new Error("Firestore rechazó la operación: revisa que publicaste las reglas (firestore.rules).");
     return e instanceof Error ? e : new Error(String(e));
   }
 
+  let nombrePendiente = ""; // el nombre escrito al registrarse (onAuth se dispara antes de poder guardarlo en la cuenta)
+
   const backend = {
     onAuth(cb) {
       setPersistence(auth, browserLocalPersistence).catch(() => {});
-      onAuthStateChanged(auth, u => cb(u ? { uid: u.uid, nombre: u.displayName || (u.email || "").split("@")[0], email: u.email || "", foto: u.photoURL || "" } : null));
+      onAuthStateChanged(auth, u => cb(u ? { uid: u.uid, nombre: u.displayName || nombrePendiente || (u.email || "").split("@")[0], email: u.email || "", foto: u.photoURL || "" } : null));
+    },
+    // Correo + contraseña: Firebase guarda la contraseña ya protegida (hash); nunca queda en Firestore ni en texto plano.
+    async registrar(email, clave, nombre) {
+      try {
+        nombrePendiente = nombre || "";
+        const cred = await createUserWithEmailAndPassword(auth, email, clave);
+        if (nombre) await updateProfile(cred.user, { displayName: nombre }).catch(() => {});
+      } catch (e) { nombrePendiente = ""; throw errorAmable(e); }
+    },
+    async loginCorreo(email, clave) {
+      try { await signInWithEmailAndPassword(auth, email, clave); } catch (e) { throw errorAmable(e); }
+    },
+    async recuperar(email) {
+      try { await sendPasswordResetEmail(auth, email); } catch (e) { throw errorAmable(e); }
     },
     async loginGoogle() {
       try { await signInWithPopup(auth, proveedor); }

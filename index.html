@@ -120,6 +120,11 @@
     #clave { width: 120px; } #cabNombre { font-size: 17px; flex: 1; }
     #msgs { padding: 12px; } .b { max-width: 84%; font-size: 15px; } #texto { font-size: 16px; }
   }
+  .tabs { display: flex; gap: 6px; margin: 12px 0 10px; } .tabs button { flex: 1; padding: 8px; border-radius: 8px; background: var(--item-sel); font-weight: 700; } .tabs button.on { background: var(--btn); }
+  #formCuenta input { width: 100%; background: var(--input); border: 2px solid #3d8f67; border-radius: 8px; padding: 10px 12px; font-size: 15px; margin-bottom: 8px; outline: none; } #formCuenta input:focus { border-color: #62c093; }
+  #cuEnviar { width: 100%; background: var(--btn); border-radius: 8px; padding: 11px; font-weight: 700; font-size: 15px; } #cuEnviar:disabled { opacity: .5; cursor: default; }
+  .enlace { color: #9be8c2; text-decoration: underline; font-size: 12px; margin-top: 8px; display: inline-block; }
+  .o { display: flex; align-items: center; gap: 10px; color: var(--txt2); font-size: 12px; margin: 14px 0 2px; } .o::before, .o::after { content: ""; flex: 1; height: 1px; background: rgba(255,255,255,.2); }
 </style>
 </head>
 <body>
@@ -169,12 +174,23 @@
   <div class="caja" style="text-align:center">
     <img class="logoGrande" src="logo.png" alt="ipher Chat">
     <h1>ipher Chat</h1>
-    <p class="nota" style="font-size:13px">Chatea con mensajes cifrados. Entra con tu cuenta de Google: se te asigna una llave personal que ves cuando quieras en Ajustes.</p>
+    <p class="nota" style="font-size:13px">Chatea con mensajes cifrados. Al crear tu cuenta se te asigna una llave personal que ves cuando quieras en Ajustes.</p>
+    <div class="tabs"><button type="button" id="tabEntrar" class="on">Entrar</button><button type="button" id="tabCrear">Crear cuenta</button></div>
+    <form id="formCuenta" novalidate>
+      <input id="cuNombre" type="text" placeholder="Tu nombre" autocomplete="name" hidden>
+      <input id="cuCorreo" type="email" placeholder="Correo" autocomplete="email">
+      <input id="cuClave" type="password" placeholder="Contraseña" autocomplete="current-password">
+      <input id="cuClave2" type="password" placeholder="Repite la contraseña" autocomplete="new-password" hidden>
+      <button type="submit" id="cuEnviar">Entrar</button>
+      <a href="#" class="enlace" id="cuOlvide">Olvidé mi contraseña</a>
+    </form>
+    <div class="o">o</div>
     <button id="loginBtn">
       <svg width="20" height="20" viewBox="0 0 48 48"><path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 8 3l5.7-5.7C34 6.1 29.3 4 24 4 13 4 4 13 4 24s9 20 20 20 20-9 20-20c0-1.3-.1-2.7-.4-3.9z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 8 3l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.7-.4-3.9z"/></svg>
       Continuar con Google
     </button>
     <div class="nota mal" id="loginMsg" style="font-size:13px;margin-top:10px"></div>
+    <div class="nota ok" id="loginInfo" style="font-size:13px"></div>
   </div>
 </div>
 <div id="cargando" hidden><img src="logo.png" alt="" style="width:180px"><span>Cargando…</span></div>

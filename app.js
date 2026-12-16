@@ -61,7 +61,8 @@
   /* ---------- Pantallas ---------- */
   function mostrarLogin(msg) {
     $("cargando").hidden = true; $("app").hidden = true; $("login").hidden = false;
-    $("loginMsg").textContent = msg || ""; $("loginBtn").disabled = false;
+    $("loginMsg").textContent = msg || ""; $("loginInfo").textContent = ""; $("loginBtn").disabled = false; $("cuEnviar").disabled = false;
+    ["cuClave", "cuClave2"].forEach(i => { $(i).value = ""; });
   }
   function limpiar() {
     [S.unsubMsgs, S.unsubChats, S.unsubCont].forEach(f => { if (f) f(); });
@@ -325,6 +326,47 @@
   $("btnMenu").onclick = () => { $("side").classList.add("abierto"); $("velo").classList.add("on"); };
   $("velo").onclick = cerrarMenu;
 
+  /* ---------- Acceso con correo y contraseña ---------- */
+  let modoCrear = false;
+  function modoAcceso(crear) {
+    modoCrear = crear;
+    $("tabEntrar").classList.toggle("on", !crear); $("tabCrear").classList.toggle("on", crear);
+    $("cuNombre").hidden = !crear; $("cuClave2").hidden = !crear; $("cuOlvide").hidden = crear;
+    $("cuEnviar").textContent = crear ? "Crear cuenta" : "Entrar";
+    $("cuClave").autocomplete = crear ? "new-password" : "current-password";
+    $("loginMsg").textContent = ""; $("loginInfo").textContent = "";
+  }
+  $("tabEntrar").onclick = () => modoAcceso(false);
+  $("tabCrear").onclick = () => modoAcceso(true);
+  const correoValido = c => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c);
+
+  $("formCuenta").addEventListener("submit", async ev => {
+    ev.preventDefault();
+    const msg = $("loginMsg"); msg.textContent = ""; $("loginInfo").textContent = "";
+    const correo = $("cuCorreo").value.trim(), clave = $("cuClave").value;
+    if (!correoValido(correo)) { msg.textContent = "Escribe un correo válido."; return; }
+    if (!clave) { msg.textContent = "Escribe tu contraseña."; return; }
+    if (modoCrear) {
+      if (clave.length < 8) { msg.textContent = "La contraseña debe tener al menos 8 caracteres."; return; }
+      if (clave !== $("cuClave2").value) { msg.textContent = "Las contraseñas no coinciden."; return; }
+    }
+    $("cuEnviar").disabled = true;
+    try {
+      if (modoCrear) await S.b.registrar(correo, clave, $("cuNombre").value.trim().slice(0, 60));
+      else await S.b.loginCorreo(correo, clave);
+    } catch (e) { msg.textContent = e.message; }
+    finally { $("cuEnviar").disabled = false; }
+  });
+
+  $("cuOlvide").onclick = async ev => {
+    ev.preventDefault();
+    const correo = $("cuCorreo").value.trim();
+    $("loginMsg").textContent = ""; $("loginInfo").textContent = "";
+    if (!correoValido(correo)) { $("loginMsg").textContent = "Escribe tu correo arriba y vuelve a tocar “Olvidé mi contraseña”."; return; }
+    try { await S.b.recuperar(correo); $("loginInfo").textContent = "Si ese correo tiene cuenta, te enviamos un enlace para cambiar la contraseña."; }
+    catch (e) { $("loginMsg").textContent = e.message; }
+  };
+
   /* ---------- Arranque ---------- */
   $("loginBtn").onclick = async () => {
     $("loginMsg").textContent = ""; $("loginBtn").disabled = true;
@@ -334,7 +376,7 @@
 
   window.iniciarApp = function (backend, errorConfig) {
     S.b = backend;
-    if (errorConfig || !backend) { mostrarLogin(errorConfig || "Sin conexión con el servicio."); $("loginBtn").disabled = true; return; }
+    if (errorConfig || !backend) { mostrarLogin(errorConfig || "Sin conexión con el servicio."); $("loginBtn").disabled = true; $("cuEnviar").disabled = true; return; }
     $("cargando").hidden = false;
     backend.onAuth(user => {
       if (!user) { limpiar(); mostrarLogin(); return; }
