@@ -1,0 +1,344 @@
+// ipher Chat — interfaz. Habla con un "backend" (Firebase en producción) a través de window.iniciarApp(backend).
+(function () {
+  "use strict";
+  const $ = id => document.getElementById(id);
+  const S = { b: null, me: null, perfiles: {}, contactos: {}, chats: [], actual: null, msgs: [],
+              unsubMsgs: null, unsubChats: null, unsubCont: null, enviando: false, conectado: false };
+  const EMOJIS = ["😀","😂","😊","😍","😎","🤔","😅","😭","🙏","👍","👏","🔥","❤️","🎉","💀","👀","✨","🤝","😴","🤯","😡","🥲","🫡","💪"];
+
+  /* ---------- Utilidades ---------- */
+  function toast(t, err) {
+    const el = $("toast");
+    el.textContent = t; el.className = "on" + (err ? " err" : "");
+    clearTimeout(toast._t); toast._t = setTimeout(() => { el.className = ""; }, 3800);
+  }
+  function inicial(n) { const m = String(n || "").trim().match(/[\p{L}\p{N}]/u); return m ? m[0].toUpperCase() : "?"; }
+  function crear(tag, cls, texto) { const e = document.createElement(tag); if (cls) e.className = cls; if (texto != null) e.textContent = texto; return e; }
+  function ponerAvatar(el, nombre, foto) {
+    el.textContent = "";
+    const ini = inicial(nombre);
+    if (!foto) { el.textContent = ini; return; }
+    const img = document.createElement("img");
+    img.alt = ""; img.referrerPolicy = "no-referrer";
+    img.onerror = () => { el.textContent = ini; };
+    img.src = foto; el.append(img);
+  }
+  async function copiarTexto(t) {
+    try { await navigator.clipboard.writeText(t); toast("Copiado"); return true; }
+    catch (e) {
+      try { const ta = document.createElement("textarea"); ta.value = t; document.body.append(ta); ta.select(); const ok = document.execCommand("copy"); ta.remove(); if (ok) { toast("Copiado"); return true; } } catch (e2) {}
+    }
+    toast("Selecciónalo y cópialo a mano", true); return false;
+  }
+
+  /* ---------- Llaves personales ---------- */
+  // 16 caracteres sin letras confusas (sin 0/O/1/I), formato XXXX-XXXX-XXXX-XXXX (~80 bits)
+  const ALFABETO_LLAVE = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  function formatear(k16) { return k16.match(/.{1,4}/g).join("-"); }
+  function generarLlave() {
+    const bytes = new Uint8Array(16); crypto.getRandomValues(bytes);
+    let s = ""; bytes.forEach(x => { s += ALFABETO_LLAVE[x % 32]; });
+    return formatear(s);
+  }
+  function normalizar(k) { return String(k || "").toUpperCase().replace(/[^A-Z0-9]/g, ""); }
+  function canon(k) { const n = normalizar(k); return n.length === 16 ? formatear(n) : null; }
+  async function hashLlave(k) {
+    if (!(window.crypto && crypto.subtle)) throw new Error("El navegador bloquea el cifrado fuera de HTTPS: abre la app desde https:// o localhost.");
+    const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(normalizar(k)));
+    return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, "0")).join("");
+  }
+
+  /* ---------- Nombres ---------- */
+  function perfilDe(uid) { return S.perfiles[uid] || { nombre: "Usuario", foto: "" }; }
+  function nombreDe(uid) { const c = S.contactos[uid]; return (c && c.alias) || perfilDe(uid).nombre; }
+  async function cargarPerfiles(uids) {
+    await Promise.all(uids.filter(u => u && !S.perfiles[u]).map(async u => {
+      const p = await S.b.getPerfil(u);
+      S.perfiles[u] = p || { nombre: "Usuario", foto: "" };
+    }));
+  }
+
+  /* ---------- Pantallas ---------- */
+  function mostrarLogin(msg) {
+    $("cargando").hidden = true; $("app").hidden = true; $("login").hidden = false;
+    $("loginMsg").textContent = msg || ""; $("loginBtn").disabled = false;
+  }
+  function limpiar() {
+    [S.unsubMsgs, S.unsubChats, S.unsubCont].forEach(f => { if (f) f(); });
+    S.unsubMsgs = S.unsubChats = S.unsubCont = null;
+    S.me = null; S.actual = null; S.chats = []; S.contactos = {}; S.perfiles = {}; S.msgs = [];
+    $("modal").hidden = true;
+  }
+
+  async function entrar(user) {
+    $("login").hidden = true; $("cargando").hidden = false;
+    let p = await S.b.perfilPropio(user.uid), nueva = false;
+    if (!p) {
+      const llave = generarLlave();
+      await S.b.crearPerfil(user, llave, await hashLlave(llave));
+      p = { llave: llave, nombre: user.nombre }; nueva = true;
+    }
+    S.me = { uid: user.uid, nombre: p.nombre || user.nombre, foto: user.foto, email: user.email, llave: p.llave };
+    S.perfiles[S.me.uid] = { nombre: S.me.nombre, foto: S.me.foto };
+    $("miNombre").textContent = S.me.nombre; ponerAvatar($("miAv"), S.me.nombre, S.me.foto);
+
+    if (S.unsubCont) S.unsubCont();
+    S.unsubCont = S.b.escucharContactos(S.me.uid, map => { S.contactos = map || {}; renderLista(); if (S.actual) { cabecera(); claveUI(); repintar(); } });
+    if (S.unsubChats) S.unsubChats();
+    S.unsubChats = S.b.escucharChats(S.me.uid, async lista => {
+      await cargarPerfiles(lista.map(c => c.otro));
+      S.chats = lista; renderLista();
+      if (S.actual) { const x = lista.find(c => c.id === S.actual.id); if (x) S.actual = x; }
+    });
+
+    $("cargando").hidden = true; $("app").hidden = false;
+    if (nueva) mostrarBienvenida();
+  }
+
+  /* ---------- Lista de chats ---------- */
+  function renderLista() {
+    const cont = $("listaChats"); cont.textContent = "";
+    const lista = S.chats.slice().sort((a, b) => (b.ultimo || 0) - (a.ultimo || 0));
+    lista.forEach(c => {
+      const b = crear("button", "item" + (S.actual && S.actual.id === c.id ? " sel" : ""));
+      const av = crear("span", "av"); ponerAvatar(av, nombreDe(c.otro), perfilDe(c.otro).foto);
+      b.append(av, crear("span", "nm", nombreDe(c.otro)));
+      if (S.contactos[c.otro] && S.contactos[c.otro].llave) b.append(crear("span", "lk", "🔒"));
+      b.onclick = () => abrirChat(c);
+      cont.append(b);
+    });
+    $("listaVacia").hidden = lista.length > 0;
+  }
+  $("tituloChats").onclick = () => $("secChats").classList.toggle("cerrada");
+
+  /* ---------- Chat abierto ---------- */
+  function cabecera() {
+    const c = S.actual; if (!c) return;
+    $("cabNombre").textContent = nombreDe(c.otro);
+    ponerAvatar($("cabAv"), nombreDe(c.otro), perfilDe(c.otro).foto); $("cabAv").hidden = false;
+  }
+  function llaveDe(uid) { const c = S.contactos[uid]; return c && c.llave; }
+  function claveUI() {
+    const c = S.actual; if (!c) return;
+    const tiene = !!llaveDe(c.otro);
+    $("claveOk").textContent = tiene ? "🔒 aplicada" : "sin llave";
+    $("clave").placeholder = tiene ? "•••• (guardada)" : "Llave de tu contacto";
+    $("aviso").hidden = tiene;
+    $("aviso").textContent = "Falta la llave de " + nombreDe(c.otro) + ": pégala arriba y dale Aplicar para leer sus mensajes. Él lee los tuyos con TU llave (⚙ Ajustes).";
+  }
+  function abrirChat(c) {
+    if (S.unsubMsgs) S.unsubMsgs();
+    S.actual = c; S.msgs = [];
+    $("clave").value = "";
+    cabecera(); claveUI(); renderLista(); cerrarMenu();
+    $("msgs").textContent = ""; $("msgs").append(crear("div", "estado", "Cargando…"));
+    S.unsubMsgs = S.b.escucharMensajes(c.id, lista => { if (S.actual && S.actual.id === c.id) { S.msgs = lista; repintar(); } });
+  }
+
+  function descifrarMsg(m) {
+    const t = m.texto || "";
+    if (t.length >= 3 && t.charAt(0) === "⟦" && t.charAt(t.length - 1) === "⟧") {
+      const k = m.de === S.me.uid ? S.me.llave : llaveDe(m.de);
+      if (!k) return { estado: "sinclave", texto: "" };
+      const d = VigenereGC.descifrar(t.slice(1, -1).replace(/\s+/g, ""), k);
+      return d === null ? { estado: "fallo", texto: "" } : { estado: "ok", texto: d };
+    }
+    return { estado: "", texto: t };
+  }
+  function linkify(el, texto) {
+    const re = /(https?:\/\/[^\s<>"']+)/g; let ult = 0, m;
+    while ((m = re.exec(texto))) {
+      if (m.index > ult) el.append(document.createTextNode(texto.slice(ult, m.index)));
+      const a = crear("a", null, m[1]); a.href = m[1]; a.target = "_blank"; a.rel = "noopener noreferrer";
+      el.append(a); ult = m.index + m[1].length;
+    }
+    if (ult < texto.length) el.append(document.createTextNode(texto.slice(ult)));
+  }
+  const hora = ms => new Date(ms).toLocaleTimeString("es-MX", { hour: "2-digit", minute: "2-digit" });
+  function burbuja(m) {
+    const mio = m.de === S.me.uid, d = descifrarMsg(m);
+    const fila = crear("div", "fila " + (mio ? "der" : "izq"));
+    const b = crear("div", "b " + (mio ? "sent" : "recv"));
+    if (d.estado === "sinclave") b.append(crear("div", "cifmsg", "🔒 Mensaje cifrado: pega la llave de " + nombreDe(m.de) + " arriba"));
+    else if (d.estado === "fallo") b.append(crear("div", "cifmsg", "🔒 No se pudo descifrar: ¿llave equivocada?"));
+    else { const t = crear("div"); linkify(t, d.texto); b.append(t); }
+    b.append(crear("div", "meta", (d.estado === "ok" ? "🔒 " : "") + hora(m.ts)));
+    fila.append(b); return fila;
+  }
+  function repintar() {
+    if (!S.actual || !S.me) return;
+    const cont = $("msgs");
+    const alFondo = cont.scrollHeight - cont.scrollTop - cont.clientHeight < 90 || cont.querySelector(".estado");
+    cont.textContent = "";
+    let dia = "";
+    S.msgs.forEach(m => {
+      const k = new Date(m.ts).toDateString();
+      if (k !== dia) { dia = k; cont.append(crear("div", "dia", k === new Date().toDateString() ? "Hoy" : new Date(m.ts).toLocaleDateString("es-MX", { weekday: "short", day: "numeric", month: "short", year: "numeric" }))); }
+      cont.append(burbuja(m));
+    });
+    if (!S.msgs.length) cont.append(crear("div", "estado", "Aún no hay mensajes. ¡Escribe el primero!"));
+    if (alFondo) cont.scrollTop = cont.scrollHeight;
+  }
+
+  /* ---------- Llave del contacto (Clave: Aplicar) ---------- */
+  async function aplicarClave() {
+    const c = S.actual, v = $("clave").value;
+    if (!c) return toast("Primero elige un chat", true);
+    const k = canon(v);
+    if (!k) return toast("La llave tiene 16 letras y números (XXXX-XXXX-XXXX-XXXX)", true);
+    $("btnClave").disabled = true;
+    try {
+      const uid = await S.b.buscarPorLlave(await hashLlave(k));
+      if (uid !== c.otro) { toast("Esa llave no es de " + nombreDe(c.otro), true); return; }
+      await S.b.guardarContacto(S.me.uid, c.otro, { llave: k });
+      $("clave").value = ""; toast("Llave aplicada 🔒");
+    } catch (e) { toast(e.message, true); }
+    finally { $("btnClave").disabled = false; }
+  }
+  $("btnClave").onclick = aplicarClave;
+  $("clave").addEventListener("keydown", e => { if (e.key === "Enter") aplicarClave(); });
+
+  /* ---------- Enviar ---------- */
+  function autoAltura() { const t = $("texto"); t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 130) + "px"; }
+  $("texto").addEventListener("input", autoAltura);
+  $("texto").addEventListener("keydown", e => {
+    const tactil = matchMedia("(pointer: coarse)").matches;
+    if (e.key === "Enter" && !e.shiftKey && !tactil) { e.preventDefault(); enviar(); }
+  });
+  $("btnEnviar").onclick = enviar;
+  async function enviar() {
+    const c = S.actual, t = $("texto").value.trim();
+    if (!c) return toast("Primero elige un chat", true);
+    if (!t || S.enviando) return;
+    const cif = VigenereGC.cifrar(t.slice(0, 2500), S.me.llave); // siempre cifrado, con TU llave
+    if (cif.length > 4000) return toast("El mensaje cifrado es demasiado largo. Acórtalo.", true);
+    S.enviando = true; $("btnEnviar").disabled = true;
+    try { await S.b.enviar(c.id, S.me.uid, cif); $("texto").value = ""; autoAltura(); }
+    catch (e) { toast(e.message, true); }
+    finally { S.enviando = false; $("btnEnviar").disabled = false; }
+  }
+
+  /* ---------- Emojis ---------- */
+  EMOJIS.forEach(e => {
+    const b = crear("button", null, e);
+    b.onclick = () => { const t = $("texto"); t.setRangeText(e, t.selectionStart, t.selectionEnd, "end"); t.focus(); autoAltura(); $("emojis").hidden = true; };
+    $("emojis").append(b);
+  });
+  $("btnMas").onclick = ev => { ev.stopPropagation(); $("emojis").hidden = !$("emojis").hidden; };
+  document.addEventListener("click", ev => { if (!$("emojis").contains(ev.target)) $("emojis").hidden = true; });
+
+  /* ---------- Ventanas ---------- */
+  function abrirModal(nodos) { const caja = $("cajaModal"); caja.textContent = ""; nodos.forEach(n => caja.append(n)); $("modal").hidden = false; }
+  function cerrarModal() { $("modal").hidden = true; }
+  $("modal").addEventListener("mousedown", e => { if (e.target === $("modal")) cerrarModal(); });
+  function campo(tipo, valor, ph) { const i = crear("input"); i.type = tipo; i.value = valor || ""; i.placeholder = ph || ""; i.autocomplete = "off"; return i; }
+
+  function mostrarBienvenida() {
+    const nodos = [crear("h2", null, "¡Cuenta creada! 🔒"),
+      crear("p", "nota", "Esta es tu llave personal. Tus mensajes se cifran con ella; quien quieras que los lea necesita tu llave, y tú necesitas la suya para leer los suyos."),
+      Object.assign(crear("div", "llave"), { textContent: S.me.llave }),
+      crear("p", "nota", "La puedes volver a ver cuando quieras en ⚙ Ajustes. Compártela solo con gente de confianza.")];
+    const fb = crear("div", "fbtn");
+    const cp = crear("button", "p", "Copiar llave"); cp.onclick = () => copiarTexto(S.me.llave);
+    const ok = crear("button", "s", "Entendido"); ok.onclick = cerrarModal;
+    fb.append(cp, ok); nodos.push(fb); abrirModal(nodos);
+  }
+
+  // Nuevo chat: se pega la llave del contacto (sirve para encontrarlo y para leer sus mensajes)
+  function abrirNuevoChat() {
+    const h = crear("h2", null, "Nuevo chat");
+    const p = crear("p", "nota", "Pega la llave personal de tu contacto (XXXX-XXXX-XXXX-XXXX). Con ella lo encuentro y podrás leer sus mensajes. Para que él lea los tuyos, dale la tuya (⚙ Ajustes).");
+    const i = campo("text", "", "Llave de tu contacto");
+    const msg = crear("div", "nota mal");
+    const fb = crear("div", "fbtn");
+    const go = crear("button", "p", "Buscar y abrir");
+    const cerrar = crear("button", "s", "Cancelar"); cerrar.onclick = cerrarModal;
+    const hacer = async () => {
+      msg.textContent = "";
+      const k = canon(i.value);
+      if (!k) { msg.textContent = "La llave tiene 16 letras y números."; return; }
+      if (k === S.me.llave) { msg.textContent = "Esa es tu propia llave."; return; }
+      go.disabled = true;
+      try {
+        const uid = await S.b.buscarPorLlave(await hashLlave(k));
+        if (!uid) { msg.textContent = "No encontré a nadie con esa llave."; return; }
+        const id = await S.b.abrirChat(S.me.uid, uid);
+        await S.b.guardarContacto(S.me.uid, uid, { llave: k });
+        await cargarPerfiles([uid]);
+        cerrarModal();
+        abrirChat({ id: id, otro: uid, ultimo: Date.now() });
+      } catch (e) { msg.textContent = e.message; }
+      finally { go.disabled = false; }
+    };
+    go.onclick = hacer; i.addEventListener("keydown", e => { if (e.key === "Enter") hacer(); });
+    fb.append(go, cerrar); abrirModal([h, p, i, msg, fb]); i.focus();
+  }
+  $("btnNuevo").onclick = abrirNuevoChat;
+
+  function abrirAjustes() {
+    const nodos = [crear("h2", null, "Ajustes")];
+
+    const cuenta = crear("div", "cuenta");
+    const av = crear("span", "av"); ponerAvatar(av, S.me.nombre, S.me.foto);
+    const dat = crear("div"); dat.append(crear("div", null, S.me.nombre), crear("div", "nota", S.me.email));
+    cuenta.append(av, dat); nodos.push(cuenta);
+
+    nodos.push(crear("h3", null, "Mi nombre"));
+    const inom = campo("text", S.me.nombre);
+    const bn = crear("button", "p", "Guardar");
+    bn.onclick = async () => {
+      const n = inom.value.trim().slice(0, 60); if (!n) return toast("Escribe un nombre", true);
+      try { await S.b.actualizarNombre(S.me.uid, n); S.me.nombre = n; S.perfiles[S.me.uid].nombre = n; $("miNombre").textContent = n; toast("Guardado"); }
+      catch (e) { toast(e.message, true); }
+    };
+    nodos.push(inom, bn);
+
+    nodos.push(crear("h3", null, "Mi llave personal"));
+    const box = crear("div", "llave", "••••-••••-••••-••••");
+    let visible = false;
+    const fb = crear("div", "fbtn");
+    const ver = crear("button", "s", "Mostrar");
+    ver.onclick = () => { visible = !visible; box.textContent = visible ? S.me.llave : "••••-••••-••••-••••"; ver.textContent = visible ? "Ocultar" : "Mostrar"; };
+    const cp = crear("button", "p", "Copiar"); cp.onclick = () => copiarTexto(S.me.llave);
+    fb.append(ver, cp);
+    nodos.push(box, fb, crear("p", "nota", "Se necesita para chatear: tus mensajes se cifran con ella y quien quiera leerlos debe tenerla. No la compartas con quien no quieras que te lea."));
+
+    const c = S.actual;
+    if (c) {
+      nodos.push(crear("h3", null, "Chat actual: " + nombreDe(c.otro)));
+      const ial = campo("text", (S.contactos[c.otro] && S.contactos[c.otro].alias) || "", "Nombre para este contacto (solo tú lo ves)");
+      const ba = crear("button", "p", "Cambiar nombre");
+      ba.onclick = async () => { try { await S.b.guardarContacto(S.me.uid, c.otro, { alias: ial.value.trim().slice(0, 60) }); toast(ial.value.trim() ? "Guardado" : "Nombre original restablecido"); } catch (e) { toast(e.message, true); } };
+      nodos.push(ial, ba, crear("p", "nota", "Déjalo vacío y guarda para volver a su nombre de Google."));
+    }
+
+    const pie = crear("div", "fbtn"); pie.style.marginTop = "16px";
+    const salir = crear("button", "s", "Cerrar sesión"); salir.onclick = () => { cerrarModal(); S.b.logout(); };
+    const cerrar = crear("button", "s", "Cerrar"); cerrar.onclick = cerrarModal;
+    pie.append(salir, cerrar); nodos.push(pie);
+    abrirModal(nodos);
+  }
+  $("btnAjustes").onclick = abrirAjustes;
+
+  /* ---------- Menú móvil ---------- */
+  function cerrarMenu() { $("side").classList.remove("abierto"); $("velo").classList.remove("on"); }
+  $("btnMenu").onclick = () => { $("side").classList.add("abierto"); $("velo").classList.add("on"); };
+  $("velo").onclick = cerrarMenu;
+
+  /* ---------- Arranque ---------- */
+  $("loginBtn").onclick = async () => {
+    $("loginMsg").textContent = ""; $("loginBtn").disabled = true;
+    try { await S.b.loginGoogle(); } catch (e) { $("loginMsg").textContent = e.message; }
+    finally { $("loginBtn").disabled = false; }
+  };
+
+  window.iniciarApp = function (backend, errorConfig) {
+    S.b = backend;
+    if (errorConfig || !backend) { mostrarLogin(errorConfig || "Sin conexión con el servicio."); $("loginBtn").disabled = true; return; }
+    $("cargando").hidden = false;
+    backend.onAuth(user => {
+      if (!user) { limpiar(); mostrarLogin(); return; }
+      entrar(user).catch(e => { limpiar(); mostrarLogin(e.message); });
+    });
+  };
+})();
