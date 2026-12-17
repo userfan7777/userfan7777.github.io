@@ -89,6 +89,14 @@ if (!configValida(firebaseConfig)) {
         await b.commit();
       } catch (e) { throw errorAmable(e); }
     },
+    async actualizarFoto(uid, foto) {
+      try {
+        const b = writeBatch(db);
+        b.update(doc(db, "users", uid), { foto: foto });
+        b.update(doc(db, "perfiles", uid), { foto: foto });
+        await b.commit();
+      } catch (e) { throw errorAmable(e); }
+    },
     async buscarPorLlave(hash) {
       try { const s = await getDoc(doc(db, "llaves", hash)); return s.exists() ? s.data().uid : null; } catch (e) { throw errorAmable(e); }
     },
@@ -124,6 +132,16 @@ if (!configValida(firebaseConfig)) {
         await addDoc(collection(db, "chats", chatId, "mensajes"), { de: de, texto: texto, ts: serverTimestamp() });
         await updateDoc(doc(db, "chats", chatId), { ultimo: serverTimestamp() });
       } catch (e) { throw errorAmable(e); }
+    },
+
+    async enviarImagen(chatId, de, datos) {
+      try {
+        const r = await addDoc(collection(db, "chats", chatId, "imagenes"), { de: de, datos: datos, ts: serverTimestamp() });
+        return r.id;
+      } catch (e) { throw errorAmable(e); }
+    },
+    async getImagen(chatId, id) {
+      try { const s = await getDoc(doc(db, "chats", chatId, "imagenes", id)); return s.exists() ? s.data() : null; } catch (e) { return null; }
     },
 
     escucharContactos(uid, cb) {

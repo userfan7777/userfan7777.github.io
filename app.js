@@ -67,7 +67,7 @@
   function limpiar() {
     [S.unsubMsgs, S.unsubChats, S.unsubCont].forEach(f => { if (f) f(); });
     S.unsubMsgs = S.unsubChats = S.unsubCont = null;
-    S.me = null; S.actual = null; S.chats = []; S.contactos = {}; S.perfiles = {}; S.msgs = [];
+    S.me = null; S.actual = null; S.chats = []; S.contactos = {}; S.perfiles = {}; S.msgs = []; cacheImg.clear();
     $("modal").hidden = true;
   }
 
@@ -79,7 +79,7 @@
       await S.b.crearPerfil(user, llave, await hashLlave(llave));
       p = { llave: llave, nombre: user.nombre }; nueva = true;
     }
-    S.me = { uid: user.uid, nombre: p.nombre || user.nombre, foto: user.foto, email: user.email, llave: p.llave };
+    S.me = { uid: user.uid, nombre: p.nombre || user.nombre, foto: p.foto !== undefined ? p.foto : user.foto, fotoGoogle: user.foto || "", email: user.email, llave: p.llave };
     S.perfiles[S.me.uid] = { nombre: S.me.nombre, foto: S.me.foto };
     $("miNombre").textContent = S.me.nombre; ponerAvatar($("miAv"), S.me.nombre, S.me.foto);
 
@@ -133,6 +133,7 @@
     $("clave").value = "";
     cabecera(); claveUI(); renderLista(); cerrarMenu();
     $("msgs").textContent = ""; $("msgs").append(crear("div", "estado", "Cargando…"));
+    S.b.getPerfil(c.otro).then(p => { if (p) { S.perfiles[c.otro] = p; if (S.actual && S.actual.id === c.id) { cabecera(); } renderLista(); } });
     S.unsubMsgs = S.b.escucharMensajes(c.id, lista => { if (S.actual && S.actual.id === c.id) { S.msgs = lista; repintar(); } });
   }
 
@@ -142,7 +143,9 @@
       const k = m.de === S.me.uid ? S.me.llave : llaveDe(m.de);
       if (!k) return { estado: "sinclave", texto: "" };
       const d = VigenereGC.descifrar(t.slice(1, -1).replace(/\s+/g, ""), k);
-      return d === null ? { estado: "fallo", texto: "" } : { estado: "ok", texto: d };
+      if (d === null) return { estado: "fallo", texto: "" };
+      const mi = /^\[img:([A-Za-z0-9_-]{8,40})\]$/.exec(d);
+      return mi ? { estado: "img", texto: "", id: mi[1] } : { estado: "ok", texto: d };
     }
     return { estado: "", texto: t };
   }
@@ -162,8 +165,9 @@
     const b = crear("div", "b " + (mio ? "sent" : "recv"));
     if (d.estado === "sinclave") b.append(crear("div", "cifmsg", "🔒 Mensaje cifrado: pega la llave de " + nombreDe(m.de) + " arriba"));
     else if (d.estado === "fallo") b.append(crear("div", "cifmsg", "🔒 No se pudo descifrar: ¿llave equivocada?"));
+    else if (d.estado === "img") b.append(contenedorImagen(m, d.id));
     else { const t = crear("div"); linkify(t, d.texto); b.append(t); }
-    b.append(crear("div", "meta", (d.estado === "ok" ? "🔒 " : "") + hora(m.ts)));
+    b.append(crear("div", "meta", ((d.estado === "ok" || d.estado === "img") ? "🔒 " : "") + hora(m.ts)));
     fila.append(b); return fila;
   }
   function repintar() {
@@ -225,6 +229,9 @@
     b.onclick = () => { const t = $("texto"); t.setRangeText(e, t.selectionStart, t.selectionEnd, "end"); t.focus(); autoAltura(); $("emojis").hidden = true; };
     $("emojis").append(b);
   });
+  const bImg = crear("button", "ancho", "🖼️ Enviar imagen");
+  bImg.onclick = () => { $("emojis").hidden = true; if (!S.actual) return toast("Primero elige un chat", true); $("archivo").click(); };
+  $("emojis").prepend(bImg);
   $("btnMas").onclick = ev => { ev.stopPropagation(); $("emojis").hidden = !$("emojis").hidden; };
   document.addEventListener("click", ev => { if (!$("emojis").contains(ev.target)) $("emojis").hidden = true; });
 
@@ -283,6 +290,11 @@
     const av = crear("span", "av"); ponerAvatar(av, S.me.nombre, S.me.foto);
     const dat = crear("div"); dat.append(crear("div", null, S.me.nombre), crear("div", "nota", S.me.email));
     cuenta.append(av, dat); nodos.push(cuenta);
+    const fbf = crear("div", "fbtn");
+    const bcf = crear("button", "p", "Cambiar foto"); bcf.onclick = () => $("fotoPerfil").click();
+    const bqf = crear("button", "s", "Quitar foto");
+    bqf.onclick = async () => { try { await S.b.actualizarFoto(S.me.uid, S.me.fotoGoogle || ""); aplicarFoto(S.me.fotoGoogle || ""); toast("Foto quitada"); } catch (e) { toast(e.message, true); } };
+    fbf.append(bcf, bqf); nodos.push(fbf, crear("p", "nota", "Tu foto la ven tus contactos. Se reduce y se guarda en tu perfil."));
 
     nodos.push(crear("h3", null, "Mi nombre"));
     const inom = campo("text", S.me.nombre);
@@ -320,6 +332,151 @@
     abrirModal(nodos);
   }
   $("btnAjustes").onclick = abrirAjustes;
+
+
+  /* ---------- Imágenes y foto de perfil ---------- */
+  // Las imágenes se reducen y se pasan a JPEG en tu dispositivo, se CIFRAN con tu llave y se guardan en Firestore.
+  const LIMITE_IMG = 250000;    // caracteres del data URL de una imagen enviada (~185 KB)
+  const LIMITE_AVATAR = 30000;  // caracteres del data URL de la foto de perfil
+  const cacheImg = new Map();   // id -> data URL descifrado | "error"
+  let comprimir = comprimirImagen, comprimirAv = comprimirAvatar;
+
+  async function cargarBitmap(file) {
+    if (typeof createImageBitmap === "function") { try { return await createImageBitmap(file); } catch (e) {} }
+    return await new Promise((res, rej) => {
+      const u = URL.createObjectURL(file), im = new Image();
+      im.onload = () => { URL.revokeObjectURL(u); res(im); };
+      im.onerror = () => { URL.revokeObjectURL(u); rej(new Error("No pude abrir esa imagen (formato no compatible).")); };
+      im.src = u;
+    });
+  }
+  function lienzo(w, h) { const cv = document.createElement("canvas"); cv.width = w; cv.height = h; const ctx = cv.getContext("2d"); ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, w, h); return { cv, ctx }; }
+
+  async function comprimirImagen(file) {
+    const bmp = await cargarBitmap(file);
+    const aw = bmp.width || bmp.naturalWidth, ah = bmp.height || bmp.naturalHeight;
+    let maxLado = 1280, calidad = 0.8;
+    for (let i = 0; i < 12; i++) {
+      const esc = Math.min(1, maxLado / Math.max(aw, ah));
+      const w = Math.max(1, Math.round(aw * esc)), h = Math.max(1, Math.round(ah * esc));
+      const { cv, ctx } = lienzo(w, h);
+      ctx.drawImage(bmp, 0, 0, w, h);
+      const url = cv.toDataURL("image/jpeg", calidad);
+      if (url.length <= LIMITE_IMG) { if (bmp.close) bmp.close(); return url; }
+      if (calidad > 0.5) calidad = Math.round((calidad - 0.1) * 10) / 10; else maxLado = Math.round(maxLado * 0.8);
+    }
+    throw new Error("No pude reducir la imagen lo suficiente. Prueba con otra.");
+  }
+  async function comprimirAvatar(file) {   // cuadrada, recortada al centro
+    const bmp = await cargarBitmap(file);
+    const aw = bmp.width || bmp.naturalWidth, ah = bmp.height || bmp.naturalHeight;
+    const lado0 = Math.min(aw, ah), sx = (aw - lado0) / 2, sy = (ah - lado0) / 2;
+    let lado = 192, calidad = 0.85;
+    for (let i = 0; i < 12; i++) {
+      const { cv, ctx } = lienzo(lado, lado);
+      ctx.drawImage(bmp, sx, sy, lado0, lado0, 0, 0, lado, lado);
+      const url = cv.toDataURL("image/jpeg", calidad);
+      if (url.length <= LIMITE_AVATAR) { if (bmp.close) bmp.close(); return url; }
+      if (calidad > 0.5) calidad = Math.round((calidad - 0.1) * 10) / 10; else lado = Math.round(lado * 0.8);
+    }
+    throw new Error("No pude reducir la foto lo suficiente. Prueba con otra.");
+  }
+
+  // Descarga y descifra una imagen con la llave de quien la envió
+  async function resolverImagen(chatId, de, id) {
+    if (cacheImg.has(id)) return cacheImg.get(id);
+    let res = "error";
+    try {
+      const k = de === S.me.uid ? S.me.llave : llaveDe(de);
+      const doc = k ? await S.b.getImagen(chatId, id) : null;
+      if (doc && doc.de === de && typeof doc.datos === "string" && doc.datos.charAt(0) === "⟦") {
+        const d = VigenereGC.descifrar(doc.datos.slice(1, -1).replace(/\s+/g, ""), k);
+        if (d && /^data:image\/jpeg;base64,[A-Za-z0-9+\/=]+$/.test(d)) res = d;   // solo JPEG: nada de SVG ni HTML
+      }
+    } catch (e) {}
+    cacheImg.set(id, res);
+    return res;
+  }
+  function verImagen(url) {
+    const img = document.createElement("img"); img.className = "visor"; img.src = url; img.alt = "Imagen";
+    const fb = crear("div", "fbtn"); const c = crear("button", "s", "Cerrar"); c.onclick = cerrarModal; fb.append(c);
+    abrirModal([img, fb]);
+  }
+  function contenedorImagen(m, id) {
+    const cont = crear("div", "fotoBox");
+    const pon = url => {
+      cont.textContent = "";
+      if (url === "error") { cont.append(crear("div", "cifmsg", "🖼️ No se pudo cargar la imagen")); return; }
+      const img = document.createElement("img"); img.className = "foto"; img.alt = "Imagen"; img.src = url;
+      img.onclick = () => verImagen(url); cont.append(img);
+    };
+    if (cacheImg.has(id)) { pon(cacheImg.get(id)); return cont; }
+    cont.append(crear("div", "cifmsg", "🖼️ Cargando imagen…"));
+    const cid = S.actual && S.actual.id;
+    const cargar = () => resolverImagen(cid, m.de, id).then(pon);
+    if (typeof IntersectionObserver === "function") {   // se descarga solo cuando se ve
+      const io = new IntersectionObserver(es => { if (es.some(x => x.isIntersecting)) { io.disconnect(); cargar(); } }, { root: $("msgs") });
+      io.observe(cont);
+    } else cargar();
+    return cont;
+  }
+
+  async function previsualizarImagen(file) {
+    const c = S.actual;
+    if (!c) return toast("Primero elige un chat", true);
+    if (!file || !String(file.type).startsWith("image/")) return toast("Ese archivo no es una imagen", true);
+    if (file.size > 25 * 1024 * 1024) return toast("La imagen pesa más de 25 MB", true);
+    toast("Preparando imagen…");
+    let url;
+    try { url = await comprimir(file); } catch (e) { return toast(e.message, true); }
+    const img = document.createElement("img"); img.className = "visor"; img.src = url; img.alt = "Vista previa";
+    const nota = crear("p", "nota", "Se reduce, se cifra con tu llave en tu dispositivo y recién entonces se envía.");
+    const fb = crear("div", "fbtn");
+    const ok = crear("button", "p", "Enviar"), no = crear("button", "s", "Cancelar");
+    no.onclick = cerrarModal;
+    ok.onclick = async () => {
+      ok.disabled = true; no.disabled = true; ok.textContent = "Enviando…";
+      try { await enviarImagen(c, url); cerrarModal(); }
+      catch (e) { toast(e.message, true); ok.disabled = false; no.disabled = false; ok.textContent = "Enviar"; }
+    };
+    fb.append(ok, no); abrirModal([crear("h2", null, "Enviar imagen"), img, nota, fb]);
+  }
+  async function enviarImagen(c, url) {
+    const datos = VigenereGC.cifrar(url, S.me.llave);
+    const id = await S.b.enviarImagen(c.id, S.me.uid, datos);
+    cacheImg.set(id, url);
+    await S.b.enviar(c.id, S.me.uid, VigenereGC.cifrar("[img:" + id + "]", S.me.llave));
+  }
+
+  $("archivo").onchange = () => { const f = $("archivo").files[0]; $("archivo").value = ""; if (f) previsualizarImagen(f); };
+  $("texto").addEventListener("paste", e => {
+    const it = Array.from((e.clipboardData && e.clipboardData.items) || []).find(i => String(i.type).startsWith("image/"));
+    if (it) { e.preventDefault(); previsualizarImagen(it.getAsFile()); }
+  });
+  $("msgs").addEventListener("dragover", e => e.preventDefault());
+  $("msgs").addEventListener("drop", e => {
+    e.preventDefault();
+    const f = Array.from((e.dataTransfer && e.dataTransfer.files) || []).find(x => String(x.type).startsWith("image/"));
+    if (f) previsualizarImagen(f);
+  });
+
+  // Foto de perfil (sirve para cuentas sin Google y para cambiar la de Google)
+  function aplicarFoto(url) {
+    S.me.foto = url; S.perfiles[S.me.uid] = { nombre: S.me.nombre, foto: url };
+    ponerAvatar($("miAv"), S.me.nombre, url); renderLista();
+    if (!$("modal").hidden) abrirAjustes();
+  }
+  $("fotoPerfil").onchange = async () => {
+    const f = $("fotoPerfil").files[0]; $("fotoPerfil").value = "";
+    if (!f) return;
+    if (!String(f.type).startsWith("image/")) return toast("Ese archivo no es una imagen", true);
+    try {
+      toast("Procesando foto…");
+      const url = await comprimirAv(f);
+      await S.b.actualizarFoto(S.me.uid, url);
+      aplicarFoto(url); toast("Foto actualizada");
+    } catch (e) { toast(e.message, true); }
+  };
 
   /* ---------- Menú móvil ---------- */
   function cerrarMenu() { $("side").classList.remove("abierto"); $("velo").classList.remove("on"); }
@@ -374,8 +531,10 @@
     finally { $("loginBtn").disabled = false; }
   };
 
-  window.iniciarApp = function (backend, errorConfig) {
+  window.iniciarApp = function (backend, errorConfig, opciones) {
     S.b = backend;
+    if (opciones && opciones.comprimir) comprimir = opciones.comprimir;
+    if (opciones && opciones.comprimirAvatar) comprimirAv = opciones.comprimirAvatar;
     if (errorConfig || !backend) { mostrarLogin(errorConfig || "Sin conexión con el servicio."); $("loginBtn").disabled = true; $("cuEnviar").disabled = true; return; }
     $("cargando").hidden = false;
     backend.onAuth(user => {

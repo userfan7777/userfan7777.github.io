@@ -125,6 +125,10 @@
   #cuEnviar { width: 100%; background: var(--btn); border-radius: 8px; padding: 11px; font-weight: 700; font-size: 15px; } #cuEnviar:disabled { opacity: .5; cursor: default; }
   .enlace { color: #9be8c2; text-decoration: underline; font-size: 12px; margin-top: 8px; display: inline-block; }
   .o { display: flex; align-items: center; gap: 10px; color: var(--txt2); font-size: 12px; margin: 14px 0 2px; } .o::before, .o::after { content: ""; flex: 1; height: 1px; background: rgba(255,255,255,.2); }
+  .fotoBox { margin-bottom: 4px; } .foto { display: block; max-width: 100%; max-height: 320px; border-radius: 8px; cursor: zoom-in; background: rgba(0,0,0,.2); }
+  .visor { display: block; max-width: 100%; max-height: 72dvh; margin: 0 auto 10px; border-radius: 8px; }
+  .cuenta .av { width: 54px; height: 54px; font-size: 22px; }
+  #emojis button.ancho { grid-column: 1 / -1; font-size: 15px; font-weight: 700; background: var(--btn); border-radius: 8px; padding: 8px; margin-bottom: 4px; }
 </style>
 </head>
 <body>
@@ -162,7 +166,7 @@
     <div id="msgs"><div id="vacio"><img src="logo.png" alt="ipher Chat"><p>Elige un chat para empezar</p></div></div>
     <div id="aviso" hidden></div>
     <footer id="comp">
-      <button class="circ" id="btnMas" aria-label="Emojis" title="Emojis"><svg width="26" height="26" viewBox="0 0 24 24" fill="#fff"><path d="M10 4h4v6h6v4h-6v6h-4v-6H4v-4h6z"/></svg></button>
+      <button class="circ" id="btnMas" aria-label="Imagen y emojis" title="Imagen y emojis"><svg width="26" height="26" viewBox="0 0 24 24" fill="#fff"><path d="M10 4h4v6h6v4h-6v6h-4v-6H4v-4h6z"/></svg></button>
       <div id="emojis" hidden></div>
       <textarea id="texto" rows="1" placeholder="Escribe aqui..."></textarea>
       <button class="circ" id="btnEnviar" aria-label="Enviar" title="Enviar cifrado"><svg width="28" height="28" viewBox="0 0 24 24" fill="#fff"><path d="M2.5 11.3 21 3.2c.8-.3 1.5.4 1.2 1.2l-8.1 18.5c-.4.9-1.6.8-1.9-.1l-2-6.9-6.9-2c-.9-.3-1-1.5-.1-1.9zm7.6 2.1 1.4 4.9 5.5-12.6-9.9 5.6 3 .9z"/></svg></button>
@@ -195,6 +199,8 @@
 </div>
 <div id="cargando" hidden><img src="logo.png" alt="" style="width:180px"><span>Cargando…</span></div>
 <div id="modal" hidden><div class="caja" id="cajaModal"></div></div>
+<input type="file" id="archivo" accept="image/*" hidden>
+<input type="file" id="fotoPerfil" accept="image/*" hidden>
 <div id="toast"></div>
 
 <script src="crypto.js"></script>
