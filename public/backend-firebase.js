@@ -24,7 +24,7 @@ if (!configValida(firebaseConfig)) {
 
   const ms = t => (t && t.toMillis ? t.toMillis() : (typeof t === "number" ? t : Date.now()));
 
-  function errorAmable(e) {
+  function errorAmable(e, que) {
     const c = e && e.code;
     if (c === "auth/unauthorized-domain") return new Error("Este dominio no está autorizado: agrégalo en Firebase → Authentication → Configuración → Dominios autorizados.");
     if (c === "auth/operation-not-allowed") return new Error("Ese método de acceso no está activado: actívalo en Firebase → Authentication → Método de acceso (Google y/o Correo/contraseña).");
@@ -35,13 +35,14 @@ if (!configValida(firebaseConfig)) {
     if (c === "auth/too-many-requests") return new Error("Demasiados intentos: espera unos minutos.");
     if (c === "auth/network-request-failed") return new Error("Sin conexión: revisa tu internet.");
     if (c === "auth/popup-closed-by-user" || c === "auth/cancelled-popup-request") return new Error("Se cerró la ventana de Google antes de terminar.");
-    if (c === "permission-denied") return new Error("Firestore rechazó la operación: revisa que publicaste las reglas (firestore.rules).");
+    if (c === "permission-denied") return new Error("Firestore rechazó la operación" + (que ? " «" + que + "»" : "") + ": las reglas publicadas no la permiten. Publica en Firestore → Reglas el firestore.rules MÁS RECIENTE completo (debe contener 'ultimoDe' y 'presencia').");
     return e instanceof Error ? e : new Error(String(e));
   }
 
   let nombrePendiente = ""; // el nombre escrito al registrarse (onAuth se dispara antes de poder guardarlo en la cuenta)
 
   const backend = {
+    version: "2026-12-19.2",
     onAuth(cb) {
       setPersistence(auth, browserLocalPersistence).catch(() => {});
       onAuthStateChanged(auth, u => cb(u ? { uid: u.uid, nombre: u.displayName || nombrePendiente || (u.email || "").split("@")[0], email: u.email || "", foto: u.photoURL || "" } : null));
@@ -52,25 +53,25 @@ if (!configValida(firebaseConfig)) {
         nombrePendiente = nombre || "";
         const cred = await createUserWithEmailAndPassword(auth, email, clave);
         if (nombre) await updateProfile(cred.user, { displayName: nombre }).catch(() => {});
-      } catch (e) { nombrePendiente = ""; throw errorAmable(e); }
+      } catch (e) { nombrePendiente = ""; throw errorAmable(e, "crear la cuenta"); }
     },
     async loginCorreo(email, clave) {
-      try { await signInWithEmailAndPassword(auth, email, clave); } catch (e) { throw errorAmable(e); }
+      try { await signInWithEmailAndPassword(auth, email, clave); } catch (e) { throw errorAmable(e, "entrar"); }
     },
     async recuperar(email) {
-      try { await sendPasswordResetEmail(auth, email); } catch (e) { throw errorAmable(e); }
+      try { await sendPasswordResetEmail(auth, email); } catch (e) { throw errorAmable(e, "enviar el correo de recuperación"); }
     },
     async loginGoogle() {
       try { await signInWithPopup(auth, proveedor); }
       catch (e) {
         if (e && (e.code === "auth/popup-blocked" || e.code === "auth/operation-not-supported-in-this-environment")) { await signInWithRedirect(auth, proveedor); return; }
-        throw errorAmable(e);
+        throw errorAmable(e, "entrar con Google");
       }
     },
     logout() { return signOut(auth); },
 
     async perfilPropio(uid) {
-      try { const s = await getDoc(doc(db, "users", uid)); return s.exists() ? s.data() : null; } catch (e) { throw errorAmable(e); }
+      try { const s = await getDoc(doc(db, "users", uid)); return s.exists() ? s.data() : null; } catch (e) { throw errorAmable(e, "leer tu perfil"); }
     },
     async crearPerfil(user, llave, hash) {
       try {
@@ -79,7 +80,7 @@ if (!configValida(firebaseConfig)) {
         b.set(doc(db, "perfiles", user.uid), { nombre: user.nombre, foto: user.foto });
         b.set(doc(db, "llaves", hash), { uid: user.uid });
         await b.commit();
-      } catch (e) { throw errorAmable(e); }
+      } catch (e) { throw errorAmable(e, "crear tu perfil"); }
     },
     async actualizarNombre(uid, nombre) {
       try {
@@ -87,7 +88,7 @@ if (!configValida(firebaseConfig)) {
         b.update(doc(db, "users", uid), { nombre: nombre });
         b.update(doc(db, "perfiles", uid), { nombre: nombre });
         await b.commit();
-      } catch (e) { throw errorAmable(e); }
+      } catch (e) { throw errorAmable(e, "cambiar tu nombre"); }
     },
     async actualizarFoto(uid, foto) {
       try {
@@ -95,10 +96,10 @@ if (!configValida(firebaseConfig)) {
         b.update(doc(db, "users", uid), { foto: foto });
         b.update(doc(db, "perfiles", uid), { foto: foto });
         await b.commit();
-      } catch (e) { throw errorAmable(e); }
+      } catch (e) { throw errorAmable(e, "cambiar tu foto"); }
     },
     async buscarPorLlave(hash) {
-      try { const s = await getDoc(doc(db, "llaves", hash)); return s.exists() ? s.data().uid : null; } catch (e) { throw errorAmable(e); }
+      try { const s = await getDoc(doc(db, "llaves", hash)); return s.exists() ? s.data().uid : null; } catch (e) { throw errorAmable(e, "buscar la llave"); }
     },
     async getPerfil(uid) {
       try { const s = await getDoc(doc(db, "perfiles", uid)); return s.exists() ? s.data() : null; } catch (e) { return null; }
@@ -118,7 +119,7 @@ if (!configValida(firebaseConfig)) {
         const s = await getDoc(ref);
         if (!s.exists()) await setDoc(ref, { miembros: [x, y], ultimo: serverTimestamp() });
         return x + "_" + y;
-      } catch (e) { throw errorAmable(e); }
+      } catch (e) { throw errorAmable(e, "abrir el chat"); }
     },
     escucharMensajes(chatId, cb) {
       const q = query(collection(db, "chats", chatId, "mensajes"), orderBy("ts"), limitToLast(200));
@@ -128,20 +129,22 @@ if (!configValida(firebaseConfig)) {
       })), () => cb([]));
     },
     async enviar(chatId, de, texto) {
-      try {
-        await addDoc(collection(db, "chats", chatId, "mensajes"), { de: de, texto: texto, ts: serverTimestamp() });
-        await updateDoc(doc(db, "chats", chatId), { ultimo: serverTimestamp(), ultimoDe: de });
-      } catch (e) { throw errorAmable(e); }
+      try { await addDoc(collection(db, "chats", chatId, "mensajes"), { de: de, texto: texto, ts: serverTimestamp() }); }
+      catch (e) { throw errorAmable(e, "enviar el mensaje"); }
+      // El mensaje YA se envió. Lo de abajo solo anota "último mensaje" (orden de los chats y notificaciones).
+      try { await updateDoc(doc(db, "chats", chatId), { ultimo: serverTimestamp(), ultimoDe: de }); }
+      catch (e) { console.warn("No se pudo actualizar el chat (¿reglas desactualizadas?):", e && e.code, e && e.message); return { reglasViejas: true }; }
+      return {};
     },
 
     async editarMensaje(chatId, msgId, texto) {
-      try { await updateDoc(doc(db, "chats", chatId, "mensajes", msgId), { texto: texto, editado: true }); } catch (e) { throw errorAmable(e); }
+      try { await updateDoc(doc(db, "chats", chatId, "mensajes", msgId), { texto: texto, editado: true }); } catch (e) { throw errorAmable(e, "editar el mensaje"); }
     },
     async borrarMensaje(chatId, msgId) {
-      try { await deleteDoc(doc(db, "chats", chatId, "mensajes", msgId)); } catch (e) { throw errorAmable(e); }
+      try { await deleteDoc(doc(db, "chats", chatId, "mensajes", msgId)); } catch (e) { throw errorAmable(e, "eliminar el mensaje"); }
     },
     async borrarImagen(chatId, imgId) {
-      try { await deleteDoc(doc(db, "chats", chatId, "imagenes", imgId)); } catch (e) { throw errorAmable(e); }
+      try { await deleteDoc(doc(db, "chats", chatId, "imagenes", imgId)); } catch (e) { throw errorAmable(e, "borrar la imagen"); }
     },
     // Estado en línea
     async latido(uid, visible) {
@@ -156,14 +159,14 @@ if (!configValida(firebaseConfig)) {
       return () => unsubs.forEach(f => f());
     },
     async actualizarUsuario(uid, datos) {
-      try { await updateDoc(doc(db, "users", uid), datos); } catch (e) { throw errorAmable(e); }
+      try { await updateDoc(doc(db, "users", uid), datos); } catch (e) { throw errorAmable(e, "guardar el ajuste"); }
     },
 
     async enviarImagen(chatId, de, datos) {
       try {
         const r = await addDoc(collection(db, "chats", chatId, "imagenes"), { de: de, datos: datos, ts: serverTimestamp() });
         return r.id;
-      } catch (e) { throw errorAmable(e); }
+      } catch (e) { throw errorAmable(e, "guardar la imagen"); }
     },
     async getImagen(chatId, id) {
       try { const s = await getDoc(doc(db, "chats", chatId, "imagenes", id)); return s.exists() ? s.data() : null; } catch (e) { return null; }
@@ -175,7 +178,7 @@ if (!configValida(firebaseConfig)) {
       }, () => cb({}));
     },
     async guardarContacto(uid, otro, datos) {
-      try { await setDoc(doc(db, "users", uid, "contactos", otro), datos, { merge: true }); } catch (e) { throw errorAmable(e); }
+      try { await setDoc(doc(db, "users", uid, "contactos", otro), datos, { merge: true }); } catch (e) { throw errorAmable(e, "guardar el contacto"); }
     }
   };
 

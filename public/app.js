@@ -1,6 +1,7 @@
 // ipher Chat — interfaz. Habla con un "backend" (Firebase en producción) a través de window.iniciarApp(backend).
 (function () {
   "use strict";
+  const VERSION = "2026-12-19.2";
   const $ = id => document.getElementById(id);
   const S = { b: null, me: null, perfiles: {}, contactos: {}, chats: [], actual: null, msgs: [],
               unsubMsgs: null, unsubChats: null, unsubCont: null, enviando: false, conectado: false,
@@ -237,9 +238,17 @@
     const cif = VigenereGC.cifrar(t.slice(0, 2500), S.me.llave); // siempre cifrado, con TU llave
     if (cif.length > 4000) return toast("El mensaje cifrado es demasiado largo. Acórtalo.", true);
     S.enviando = true; $("btnEnviar").disabled = true;
-    try { await S.b.enviar(c.id, S.me.uid, cif); $("texto").value = ""; autoAltura(); }
+    try { avisarReglas(await S.b.enviar(c.id, S.me.uid, cif)); $("texto").value = ""; autoAltura(); }
     catch (e) { toast(e.message, true); }
     finally { S.enviando = false; $("btnEnviar").disabled = false; }
+  }
+
+  // El mensaje se envió, pero Firestore rechazó anotar "último mensaje": las reglas publicadas son viejas (sin notificaciones ni orden)
+  function avisarReglas(r) {
+    if (r && r.reglasViejas && !S.avisoReglas) {
+      S.avisoReglas = true;
+      toast("Mensaje enviado, pero las reglas de Firestore están desactualizadas (falta 'ultimoDe'). Publica el firestore.rules más reciente para las notificaciones.", true);
+    }
   }
 
   /* ---------- Emojis ---------- */
@@ -372,6 +381,7 @@
       nodos.push(ial, ba, crear("p", "nota", "Déjalo vacío y guarda para volver a su nombre de Google."));
     }
 
+    nodos.push(crear("p", "nota", "ipher Chat · app " + VERSION + " · conexión " + (S.b && S.b.version ? S.b.version : "ANTIGUA (sube backend-firebase.js)")));
     const pie = crear("div", "fbtn"); pie.style.marginTop = "16px";
     const salir = crear("button", "s", "Cerrar sesión"); salir.onclick = async () => { cerrarModal(); try { await S.b.latido(S.me.uid, false); } catch (e) {} S.b.logout(); };
     const cerrar = crear("button", "s", "Cerrar"); cerrar.onclick = cerrarModal;
@@ -544,7 +554,7 @@
     const datos = VigenereGC.cifrar(url, S.me.llave);
     const id = await S.b.enviarImagen(c.id, S.me.uid, datos);
     cacheImg.set(id, url);
-    await S.b.enviar(c.id, S.me.uid, VigenereGC.cifrar("[img:" + id + "]", S.me.llave));
+    avisarReglas(await S.b.enviar(c.id, S.me.uid, VigenereGC.cifrar("[img:" + id + "]", S.me.llave)));
   }
 
   $("archivo").onchange = () => { const f = $("archivo").files[0]; $("archivo").value = ""; if (f) previsualizarImagen(f); };
@@ -720,6 +730,8 @@
 
   window.iniciarApp = function (backend, errorConfig, opciones) {
     S.b = backend;
+    $("versionTxt").textContent = "versión " + VERSION + (backend ? " · conexión " + (backend.version || "ANTIGUA: sube backend-firebase.js") : "");
+    try { console.info("ipher Chat", VERSION, backend && backend.version); } catch (e) {}
     if (opciones && opciones.comprimir) comprimir = opciones.comprimir;
     if (opciones && opciones.comprimirAvatar) comprimirAv = opciones.comprimirAvatar;
     if (errorConfig || !backend) { mostrarLogin(errorConfig || "Sin conexión con el servicio."); $("loginBtn").disabled = true; $("cuEnviar").disabled = true; return; }
