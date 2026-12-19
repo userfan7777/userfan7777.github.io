@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ipher Chat</title>
+<meta name="theme-color" content="#266748">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="favicon.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+  /* Colores tomados píxel por píxel del prototipo */
+  :root {
+    --side: #397156; --item: #2e5442; --item-sel: #1d4733; --fondo: #2e5442; --cab: #266748;
+    --recv: #1a3528; --sent: #266748; --input: #296548; --btn: #428866; --perfil: #194f35;
+    --sep: #145537; --verde: #197047; --abajo: #1b4732; --txt: #ffffff; --txt2: rgba(255,255,255,.68);
+  }
+  * { box-sizing: border-box; margin: 0; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; background: var(--fondo); color: var(--txt); font-family: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace; font-weight: 500; overflow: hidden; }
+  button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+  input, textarea { font: inherit; color: var(--txt); }
+  ::-webkit-scrollbar { width: 8px; } ::-webkit-scrollbar-thumb { background: rgba(255,255,255,.2); border-radius: 4px; }
+
+  #app { display: flex; height: 100dvh; }
+
+  /* ---------- Barra lateral ---------- */
+  #side { width: 300px; flex: 0 0 300px; display: flex; flex-direction: column; background: var(--side); min-height: 0; }
+  #logoBox { padding: 10px 12px 6px; }
+  #logo { display: block; width: 190px; max-width: 100%; height: auto; filter: drop-shadow(0 3px 3px rgba(0,0,0,.3)); }
+  #logoBox::after { content: ""; display: block; height: 3px; background: var(--sep); margin-top: 8px; border-radius: 2px; }
+  #listas { flex: 1; overflow-y: auto; padding: 4px 6px 40px; min-height: 0; }
+  .secFila { display: flex; align-items: center; justify-content: space-between; }
+  .secTit { display: flex; align-items: center; gap: 6px; flex: 1; padding: 8px 6px; font-weight: 700; font-size: 22px; text-align: left; text-shadow: 0 2px 4px rgba(0,0,0,.3); }
+  .tri { display: inline-block; font-size: 14px; transition: transform .15s; }
+  .sec.cerrada .tri { transform: rotate(-90deg); }
+  .sec.cerrada .lista { display: none; }
+  .mini { width: 32px; height: 32px; border-radius: 50%; background: var(--btn); font-size: 22px; line-height: 1; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; margin-right: 4px; }
+  .mini:hover { filter: brightness(1.15); }
+  .item { display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 8px; margin-bottom: 5px; background: var(--item); border-radius: 8px; text-align: left; min-height: 46px; }
+  .item:hover { filter: brightness(1.12); }
+  .item.sel { background: var(--item-sel); }
+  .nm { flex: 1; min-width: 0; font-size: 15px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lk { font-size: 12px; opacity: .85; }
+  .av { flex: 0 0 auto; width: 34px; height: 34px; border-radius: 50%; background: #fff; color: var(--verde); display: inline-flex; align-items: center; justify-content: center; font-weight: 700; font-size: 16px; overflow: hidden; }
+  .av img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  #perfil { position: relative; display: flex; align-items: center; gap: 8px; padding: 8px 10px calc(8px + env(safe-area-inset-bottom)); background: var(--perfil); }
+  #perfil::before { content: ""; position: absolute; left: 0; right: 0; top: -46px; height: 46px; background: linear-gradient(rgba(25,79,53,0), var(--perfil)); pointer-events: none; }
+  #miNombre { flex: 1; min-width: 0; font-size: 20px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #btnAjustes { width: 36px; height: 36px; display: inline-flex; align-items: center; justify-content: center; border-radius: 8px; }
+  #btnAjustes:hover { background: rgba(255,255,255,.12); }
+
+  /* ---------- Chat ---------- */
+  #main { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--fondo); position: relative; }
+  #cab { display: flex; align-items: center; gap: 10px; padding: 10px 14px; padding-top: calc(10px + env(safe-area-inset-top)); background: var(--cab); min-height: 64px; }
+  #btnMenu { display: none; font-size: 22px; padding: 0 6px; }
+  #cab .av { width: 38px; height: 38px; }
+  #cabNombre { font-size: 22px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; text-shadow: 0 2px 4px rgba(0,0,0,.25); }
+  .vsep { width: 2px; align-self: stretch; margin: 4px 6px; background: var(--sep); flex: 0 0 auto; }
+  #cab label { font-size: 20px; font-weight: 700; }
+  #clave { width: 190px; min-width: 0; background: var(--fondo); border: 0; border-radius: 6px; padding: 7px 10px; box-shadow: inset 0 2px 4px rgba(0,0,0,.3); font-size: 15px; }
+  #clave::placeholder { color: var(--txt2); font-size: 13px; }
+  #btnClave { background: var(--fondo); border-radius: 6px; padding: 7px 12px; font-size: 15px; font-weight: 700; box-shadow: 0 2px 4px rgba(0,0,0,.3); }
+  #btnClave:hover { filter: brightness(1.2); }
+  #claveOk { font-size: 12px; color: var(--txt2); white-space: nowrap; }
+
+  #msgs { flex: 1; overflow-y: auto; padding: 18px 22px; display: flex; flex-direction: column; gap: 14px; min-height: 0; }
+  .fila { display: flex; } .fila.der { justify-content: flex-end; }
+  .b { position: relative; max-width: min(72%, 640px); padding: 10px 14px 6px; border-radius: 12px; font-size: 16px; line-height: 1.4; word-break: break-word; white-space: pre-wrap; }
+  .recv { background: var(--recv); border-bottom-left-radius: 2px; margin-left: 8px; }
+  .sent { background: var(--sent); border-bottom-right-radius: 2px; margin-right: 8px; }
+  .recv::after, .sent::after { content: ""; position: absolute; bottom: 0; width: 12px; height: 14px; background: inherit; }
+  .recv::after { left: -9px; clip-path: polygon(100% 0, 100% 100%, 0 100%); }
+  .sent::after { right: -9px; clip-path: polygon(0 0, 100% 100%, 0 100%); }
+  .b a { color: #9be8c2; }
+  .cifmsg { font-style: italic; opacity: .8; }
+  .meta { text-align: right; font-size: 11px; color: var(--txt2); margin-top: 2px; }
+  .dia { align-self: center; font-size: 12px; color: var(--txt2); background: rgba(0,0,0,.2); padding: 3px 12px; border-radius: 10px; }
+  .estado { margin: auto; text-align: center; color: var(--txt2); }
+  #vacio { margin: auto; text-align: center; color: var(--txt2); }
+  #vacio img { width: 260px; max-width: 70%; opacity: .9; } #vacio p { margin-top: 10px; }
+  #aviso { margin: 0 18px 8px; padding: 8px 12px; border-radius: 8px; background: rgba(0,0,0,.25); font-size: 13px; color: var(--txt2); }
+
+  #comp { display: flex; align-items: flex-end; gap: 12px; padding: 14px 16px calc(14px + env(safe-area-inset-bottom)); position: relative; background: linear-gradient(180deg, var(--cab), var(--abajo)); }
+  .circ { flex: 0 0 auto; width: 46px; height: 46px; border-radius: 50%; background: var(--btn); display: inline-flex; align-items: center; justify-content: center; }
+  .circ:hover { filter: brightness(1.15); } .circ:disabled { opacity: .5; cursor: default; }
+  #texto { flex: 1; min-width: 0; resize: none; background: var(--input); border: 2px solid #3d8f67; border-radius: 10px; padding: 10px 14px; font-size: 18px; max-height: 130px; line-height: 1.35; outline: none; font-weight: 700; }
+  #texto::placeholder { color: rgba(255,255,255,.78); } #texto:focus { border-color: #62c093; }
+  #emojis { position: absolute; left: 16px; bottom: 74px; background: var(--perfil); border-radius: 10px; padding: 8px; display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; box-shadow: 0 4px 14px rgba(0,0,0,.4); z-index: 5; }
+  #emojis button { font-size: 22px; padding: 4px; border-radius: 6px; } #emojis button:hover { background: rgba(255,255,255,.15); }
+
+  /* ---------- Pantallas, ventanas y avisos ---------- */
+  #login, #cargando, #modal { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: 14px; }
+  #login { background: var(--side); z-index: 40; } #cargando { background: var(--side); z-index: 45; flex-direction: column; gap: 10px; color: var(--txt2); }
+  #modal { background: rgba(0,0,0,.55); z-index: 20; }
+  .caja { width: min(520px, 100%); max-height: 92dvh; overflow-y: auto; background: var(--fondo); border: 2px solid var(--sep); border-radius: 12px; padding: 16px 18px; }
+  .caja h1 { font-size: 22px; margin: 6px 0 8px; } .caja h2 { font-size: 18px; margin-bottom: 10px; } .caja h3 { font-size: 15px; margin: 14px 0 6px; }
+  .caja input[type=text], .caja input[type=password], .caja textarea { width: 100%; background: var(--input); border: 2px solid #3d8f67; border-radius: 8px; padding: 8px 10px; font-size: 14px; margin-bottom: 6px; }
+  .fbtn { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 4px; }
+  .caja button.p { background: var(--btn); border-radius: 8px; padding: 8px 14px; font-weight: 700; } .caja button.p:disabled { opacity: .45; cursor: default; }
+  .caja button.s { background: var(--item-sel); border-radius: 8px; padding: 8px 14px; }
+  .nota { font-size: 12px; color: var(--txt2); margin-top: 4px; line-height: 1.5; }
+  .ok { color: #9be8c2; font-weight: 700; } .mal { color: #ffb4a8; font-weight: 700; }
+  .logoGrande { display: block; width: 230px; max-width: 70%; margin: 0 auto 6px; }
+  .llave { font-size: 20px; font-weight: 700; letter-spacing: 1px; text-align: center; background: rgba(0,0,0,.25); border-radius: 8px; padding: 10px; margin: 8px 0; word-break: break-all; user-select: all; }
+  .cuenta { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; } .cuenta .av { width: 44px; height: 44px; }
+  #loginBtn { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; background: #fff; color: #222; border-radius: 8px; padding: 11px 14px; font-weight: 700; font-size: 15px; margin-top: 14px; }
+  #loginBtn:disabled { opacity: .5; cursor: default; }
+  #toast { position: fixed; left: 50%; bottom: 90px; transform: translateX(-50%); background: #0e2a1d; color: #fff; padding: 9px 16px; border-radius: 10px; font-size: 14px; z-index: 60; max-width: 88vw; text-align: center; box-shadow: 0 4px 14px rgba(0,0,0,.45); opacity: 0; pointer-events: none; transition: opacity .2s; }
+  #toast.on { opacity: 1; } #toast.err { background: #5a1f1f; }
+  #velo { display: none; }
+
+  @media (max-width: 800px) {
+    #side { position: fixed; left: 0; top: 0; bottom: 0; z-index: 12; transform: translateX(-100%); transition: transform .2s; width: min(300px, 85vw); }
+    #side.abierto { transform: none; }
+    #velo.on { display: block; position: fixed; inset: 0; background: rgba(0,0,0,.5); z-index: 11; }
+    #btnMenu { display: inline-block; }
+    #cab label, #claveOk, .vsep { display: none; }
+    #clave { width: 120px; } #cabNombre { font-size: 17px; flex: 1; }
+    #msgs { padding: 12px; } .b { max-width: 84%; font-size: 15px; } #texto { font-size: 16px; }
+  }
+  .tabs { display: flex; gap: 6px; margin: 12px 0 10px; } .tabs button { flex: 1; padding: 8px; border-radius: 8px; background: var(--item-sel); font-weight: 700; } .tabs button.on { background: var(--btn); }
+  #formCuenta input { width: 100%; background: var(--input); border: 2px solid #3d8f67; border-radius: 8px; padding: 10px 12px; font-size: 15px; margin-bottom: 8px; outline: none; } #formCuenta input:focus { border-color: #62c093; }
+  #cuEnviar { width: 100%; background: var(--btn); border-radius: 8px; padding: 11px; font-weight: 700; font-size: 15px; } #cuEnviar:disabled { opacity: .5; cursor: default; }
+  .enlace { color: #9be8c2; text-decoration: underline; font-size: 12px; margin-top: 8px; display: inline-block; }
+  .o { display: flex; align-items: center; gap: 10px; color: var(--txt2); font-size: 12px; margin: 14px 0 2px; } .o::before, .o::after { content: ""; flex: 1; height: 1px; background: rgba(255,255,255,.2); }
+  .fotoBox { margin-bottom: 4px; } .foto { display: block; max-width: 100%; max-height: 320px; border-radius: 8px; cursor: zoom-in; background: rgba(0,0,0,.2); }
+  .visor { display: block; max-width: 100%; max-height: 72dvh; margin: 0 auto 10px; border-radius: 8px; }
+  .cuenta .av { width: 54px; height: 54px; font-size: 22px; }
+  #emojis button.ancho { grid-column: 1 / -1; font-size: 15px; font-weight: 700; background: var(--btn); border-radius: 8px; padding: 8px; margin-bottom: 4px; }
+  .mb { position: absolute; top: 2px; right: 4px; opacity: .5; font-size: 16px; line-height: 1; padding: 2px 6px; border-radius: 6px; }
+  .b:hover .mb, .mb:focus { opacity: 1; background: rgba(0,0,0,.2); }
+  .b.conmb { padding-right: 26px; }
+  .avw { position: relative; flex: 0 0 auto; display: inline-flex; }
+  .pt { position: absolute; right: -2px; bottom: -2px; width: 12px; height: 12px; border-radius: 50%; background: #7b8b83; border: 2px solid var(--item); }
+  .item.sel .pt { border-color: var(--item-sel); } #cab .pt { border-color: var(--cab); }
+  .pt.on { background: #3ddc84; }
+  #cabEstado { font-size: 12px; color: var(--txt2); white-space: nowrap; } #cabEstado.on { color: #9be8c2; }
+  .badge { flex: 0 0 auto; width: 11px; height: 11px; border-radius: 50%; background: #3ddc84; box-shadow: 0 0 0 2px rgba(61,220,132,.25); }
+  .whRow { display: flex; align-items: center; gap: 8px; margin: 6px 0; font-size: 14px; }
+</style>
+</head>
+<body>
+<div id="app" hidden>
+  <aside id="side">
+    <div id="logoBox"><img id="logo" src="logo.png" alt="ipher Chat"></div>
+    <div id="listas">
+      <div class="sec" id="secChats">
+        <div class="secFila"><button class="secTit" id="tituloChats"><span class="tri">▼</span> Chats</button><button class="mini" id="btnNuevo" title="Nuevo chat" aria-label="Nuevo chat">+</button></div>
+        <div class="lista" id="listaChats"></div>
+      </div>
+      <div class="estado" id="listaVacia" style="padding:16px;font-size:13px">Aún no tienes chats.<br>Toca <b>+</b> y pega la llave de tu contacto.</div>
+    </div>
+    <div id="perfil">
+      <span class="av" id="miAv">?</span>
+      <span id="miNombre"></span>
+      <button id="btnAjustes" aria-label="Ajustes" title="Ajustes">
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="#fff"><path d="M19.4 13a7.9 7.9 0 0 0 0-2l2.1-1.6a.5.5 0 0 0 .1-.6l-2-3.5a.5.5 0 0 0-.6-.2l-2.5 1a7.3 7.3 0 0 0-1.7-1L14.5 2.5a.5.5 0 0 0-.5-.4h-4a.5.5 0 0 0-.5.4L9.1 5.1a7.3 7.3 0 0 0-1.7 1l-2.5-1a.5.5 0 0 0-.6.2l-2 3.5a.5.5 0 0 0 .1.6L4.6 11a7.9 7.9 0 0 0 0 2l-2.1 1.6a.5.5 0 0 0-.1.6l2 3.5c.1.2.4.3.6.2l2.5-1c.5.4 1.1.7 1.7 1l.4 2.6c0 .2.2.4.5.4h4c.3 0 .5-.2.5-.4l.4-2.6c.6-.3 1.2-.6 1.7-1l2.5 1c.2.1.5 0 .6-.2l2-3.5a.5.5 0 0 0-.1-.6L19.4 13zM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7z"/></svg>
+      </button>
+    </div>
+  </aside>
+  <div id="velo"></div>
+
+  <main id="main">
+    <header id="cab">
+      <button id="btnMenu" aria-label="Chats">☰</button>
+      <span class="avw"><span class="av" id="cabAv" hidden></span><span class="pt" id="cabPt" hidden></span></span>
+      <div id="cabNombre"></div>
+      <span id="cabEstado"></span>
+      <div class="vsep"></div>
+      <label for="clave">Clave:</label>
+      <input id="clave" type="password" autocomplete="off" placeholder="Llave de tu contacto">
+      <button id="btnClave">Aplicar</button>
+      <span id="claveOk"></span>
+    </header>
+    <div id="msgs"><div id="vacio"><img src="logo.png" alt="ipher Chat"><p>Elige un chat para empezar</p></div></div>
+    <div id="aviso" hidden></div>
+    <footer id="comp">
+      <button class="circ" id="btnMas" aria-label="Imagen y emojis" title="Imagen y emojis"><svg width="26" height="26" viewBox="0 0 24 24" fill="#fff"><path d="M10 4h4v6h6v4h-6v6h-4v-6H4v-4h6z"/></svg></button>
+      <div id="emojis" hidden></div>
+      <textarea id="texto" rows="1" placeholder="Escribe aqui..."></textarea>
+      <button class="circ" id="btnEnviar" aria-label="Enviar" title="Enviar cifrado"><svg width="28" height="28" viewBox="0 0 24 24" fill="#fff"><path d="M2.5 11.3 21 3.2c.8-.3 1.5.4 1.2 1.2l-8.1 18.5c-.4.9-1.6.8-1.9-.1l-2-6.9-6.9-2c-.9-.3-1-1.5-.1-1.9zm7.6 2.1 1.4 4.9 5.5-12.6-9.9 5.6 3 .9z"/></svg></button>
+    </footer>
+  </main>
+</div>
+
+<div id="login" hidden>
+  <div class="caja" style="text-align:center">
+    <img class="logoGrande" src="logo.png" alt="ipher Chat">
+    <h1>ipher Chat</h1>
+    <p class="nota" style="font-size:13px">Chatea con mensajes cifrados. Al crear tu cuenta se te asigna una llave personal que ves cuando quieras en Ajustes.</p>
+    <div class="tabs"><button type="button" id="tabEntrar" class="on">Entrar</button><button type="button" id="tabCrear">Crear cuenta</button></div>
+    <form id="formCuenta" novalidate>
+      <input id="cuNombre" type="text" placeholder="Tu nombre" autocomplete="name" hidden>
+      <input id="cuCorreo" type="email" placeholder="Correo" autocomplete="email">
+      <input id="cuClave" type="password" placeholder="Contraseña" autocomplete="current-password">
+      <input id="cuClave2" type="password" placeholder="Repite la contraseña" autocomplete="new-password" hidden>
+      <button type="submit" id="cuEnviar">Entrar</button>
+      <a href="#" class="enlace" id="cuOlvide">Olvidé mi contraseña</a>
+    </form>
+    <div class="o">o</div>
+    <button id="loginBtn">
+      <svg width="20" height="20" viewBox="0 0 48 48"><path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 8 3l5.7-5.7C34 6.1 29.3 4 24 4 13 4 4 13 4 24s9 20 20 20 20-9 20-20c0-1.3-.1-2.7-.4-3.9z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 8 3l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.7-.4-3.9z"/></svg>
+      Continuar con Google
+    </button>
+    <div class="nota mal" id="loginMsg" style="font-size:13px;margin-top:10px"></div>
+    <div class="nota ok" id="loginInfo" style="font-size:13px"></div>
+    <div class="nota" id="versionTxt" style="margin-top:12px;opacity:.55"></div>
+  </div>
+</div>
+<div id="cargando" hidden><img src="logo.png" alt="" style="width:180px"><span>Cargando…</span></div>
+<div id="modal" hidden><div class="caja" id="cajaModal"></div></div>
+<input type="file" id="archivo" accept="image/*" hidden>
+<input type="file" id="fotoPerfil" accept="image/*" hidden>
+<div id="toast"></div>
+
+<script src="crypto.js?v=2026-12-19.2"></script>
+<script src="app.js?v=2026-12-19.2"></script>
+<script type="module" src="backend-firebase.js?v=2026-12-19.2"></script>
+</body>
+</html>
