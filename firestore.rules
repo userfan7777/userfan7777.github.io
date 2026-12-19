@@ -1,0 +1,117 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function firmado() { return request.auth != null; }
+
+    function esMiembro(chatId) {
+      return firmado()
+        && get(/databases/$(database)/documents/chats/$(chatId)).data.miembros.hasAny([request.auth.uid]);
+    }
+
+    // Datos privados de cada usuario (incluye la llave personal): solo el dueño
+    match /users/{uid} {
+      allow read: if firmado() && request.auth.uid == uid;
+      allow create: if firmado() && request.auth.uid == uid
+        && request.resource.data.llave is string
+        && request.resource.data.llave.size() >= 16
+        && request.resource.data.llave.size() <= 64;
+      // la llave personal no se puede cambiar desde la app
+      allow update: if firmado() && request.auth.uid == uid
+        && request.resource.data.llave == resource.data.llave;
+      allow delete: if false;
+
+      // Llaves de tus contactos (y el nombre que les pusiste)
+      match /contactos/{otro} {
+        allow read, write: if firmado() && request.auth.uid == uid;
+      }
+    }
+
+    // Perfil público: nombre y foto (nada secreto). Se lee por ID, no se puede listar.
+    match /perfiles/{uid} {
+      allow get: if firmado();
+      allow list: if false;
+      allow create, update: if firmado() && request.auth.uid == uid
+        && request.resource.data.nombre is string && request.resource.data.nombre.size() <= 60
+        && request.resource.data.foto is string && request.resource.data.foto.size() <= 40000;
+      allow delete: if false;
+    }
+
+    // Índice: SHA-256 de la llave -> usuario. Se consulta con la llave exacta; no se puede listar.
+    match /llaves/{hash} {
+      allow get: if firmado();
+      allow list: if false;
+      allow create: if firmado()
+        && hash.matches('^[0-9a-f]{64}$')
+        && request.resource.data.keys().hasOnly(['uid'])
+        && request.resource.data.uid == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    // Estado en línea: "estoy aquí" cada minuto. Solo lo leen tú y la gente con la que ya tienes un chat.
+    match /presencia/{uid} {
+      allow read: if firmado() && (
+        request.auth.uid == uid ||
+        exists(/databases/$(database)/documents/chats/$(request.auth.uid < uid ? request.auth.uid + '_' + uid : uid + '_' + request.auth.uid))
+      );
+      allow create, update: if firmado() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['ts', 'visible'])
+        && request.resource.data.visible is bool
+        && request.resource.data.ts == request.time;
+      allow delete: if false;
+    }
+
+    // Chats de 2 personas; el ID es "uidMenor_uidMayor"
+    match /chats/{chatId} {
+      allow get: if firmado() && (resource == null || resource.data.miembros.hasAny([request.auth.uid]));
+      allow list: if firmado() && resource.data.miembros.hasAny([request.auth.uid]);
+      allow create: if firmado()
+        && request.resource.data.miembros.size() == 2
+        && request.resource.data.miembros.hasAny([request.auth.uid])
+        && request.resource.data.miembros[0] < request.resource.data.miembros[1]
+        && chatId == request.resource.data.miembros[0] + '_' + request.resource.data.miembros[1];
+      allow update: if firmado() && resource.data.miembros.hasAny([request.auth.uid])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ultimo', 'ultimoDe'])
+        // si el cambio incluye "ultimoDe", debe ser tu propio ID (también acepta la versión vieja de la app, que solo cambiaba "ultimo")
+        && (!('ultimoDe' in request.resource.data.diff(resource.data).affectedKeys()) || request.resource.data.ultimoDe == request.auth.uid);
+      allow delete: if false;
+
+      match /mensajes/{msgId} {
+        allow read: if esMiembro(chatId);
+        allow create: if esMiembro(chatId)
+          && request.resource.data.keys().hasOnly(['de', 'texto', 'ts'])
+          && request.resource.data.de == request.auth.uid
+          && request.resource.data.texto is string
+          && request.resource.data.texto.size() > 0
+          && request.resource.data.texto.size() <= 4500
+          && request.resource.data.ts == request.time;
+        // Solo quien envió el mensaje puede editarlo o eliminarlo.
+        // Eliminar borra el documento por completo: no queda ningún rastro ni aviso.
+        allow update: if esMiembro(chatId)
+          && resource.data.de == request.auth.uid
+          && request.resource.data.de == resource.data.de
+          && request.resource.data.ts == resource.data.ts
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['texto', 'editado'])
+          && request.resource.data.editado == true
+          && request.resource.data.texto is string
+          && request.resource.data.texto.size() > 0
+          && request.resource.data.texto.size() <= 4500;
+        allow delete: if esMiembro(chatId) && resource.data.de == request.auth.uid;
+      }
+
+      // Imágenes: el contenido va cifrado con la llave de quien la envía. El mensaje solo lleva una referencia.
+      match /imagenes/{imgId} {
+        allow read: if esMiembro(chatId);
+        allow create: if esMiembro(chatId)
+          && request.resource.data.keys().hasOnly(['de', 'datos', 'ts'])
+          && request.resource.data.de == request.auth.uid
+          && request.resource.data.datos is string
+          && request.resource.data.datos.size() > 0
+          && request.resource.data.datos.size() <= 300000
+          && request.resource.data.ts == request.time;
+        allow update: if false;
+        allow delete: if esMiembro(chatId) && resource.data.de == request.auth.uid;
+      }
+    }
+  }
+}
