@@ -46,8 +46,8 @@ Abre la URL en Chrome → menú ⋮ → **Instalar app** / **Agregar a pantalla 
 
 | Dato | Dónde | Quién puede leerlo (por las reglas) |
 |---|---|---|
-| Tu llave personal (texto plano) y tu correo | `users/{tu uid}` | Solo tú (y el administrador del proyecto en la consola) |
-| Llaves de tus contactos y sus apodos | `users/{tu uid}/contactos` | Solo tú (y el administrador) |
+| Tu llave personal (texto plano) y tu correo | `users/{tu uid}` | Solo tú |
+| Llaves de tus contactos y sus apodos | `users/{tu uid}/contactos` | Solo tú |
 | Nombre y foto | `perfiles/{uid}` | Cualquier usuario con sesión, si conoce el uid |
 | Índice SHA-256(llave) → usuario | `llaves/{hash}` | Se consulta con la llave exacta; no se puede listar |
 | Mensajes (cifrados) | `chats/{id}/mensajes` | Solo los 2 miembros del chat |
@@ -72,24 +72,3 @@ El correo con el que se registra sí queda guardado en `users/{uid}`. No se veri
 - Plan gratuito de Firebase (Spark): 1 GiB de almacenamiento (≈ 5,000 imágenes), 50,000 lecturas y 20,000 escrituras al día. Cada imagen vista cuenta como 1 lectura.
 - Si cambias las reglas (`firestore.rules`), vuelve a publicarlas en la consola; esta versión agrega las de imágenes y amplía el tamaño de la foto.
 - Si una cuenta de correo no pone foto, se muestra su inicial. Los cambios de foto de un contacto los ves al abrir su chat.
-
-## Si aparece «Firestore rechazó la operación…»
-
-El aviso nombra la operación que falló (por ejemplo «enviar el mensaje»). Casi siempre significa que **las reglas publicadas no son las más recientes**:
-
-1. Firebase → Firestore Database → pestaña **Reglas**. Con Ctrl+F busca `ultimoDe` y `presencia`. Si no aparecen, esas reglas son viejas.
-2. Borra todo el contenido, pega **completo** el `firestore.rules` de esta carpeta y pulsa **Publicar**. Comprueba que la hora de "Publicado" es la de ahora.
-3. Revisa que estás en la base de datos **(default)**: las reglas son por base de datos.
-4. Recarga la app con Ctrl+Shift+R (y, si la instalaste, ciérrala y ábrela de nuevo).
-5. Si sigue fallando: abre las herramientas del navegador (F12 → Consola). El error de Firebase indica la ruta rechazada.
-   También puedes probarlo en Reglas → **Simulador**.
-
-Nota: si el mensaje sí se envía pero aparece el aviso "las reglas están desactualizadas", lo único que falla es anotar "último mensaje" (orden de los chats y notificaciones).
-
-### Comprobar qué versión está publicada (reglas nuevas + app vieja, o al revés)
-
-El error puede venir de que las **reglas** y los **archivos de la página** no son de la misma entrega. Por ejemplo: reglas nuevas pero un `backend-firebase.js` viejo que no manda `ultimoDe`.
-- La pantalla de acceso (abajo) y ⚙ Ajustes muestran: `versión 2026-12-19.2 · conexión 2026-12-19.2`. Si en "conexión" dice **ANTIGUA**, el `backend-firebase.js` que está publicado es viejo.
-- Subir los archivos a una carpeta no basta: hay que **volver a publicar el sitio** (Firebase Hosting: `firebase deploy`; GitHub Pages: sube los cambios con commit/push y espera 1–2 minutos).
-- Después recarga con Ctrl+Shift+R. Si instalaste la app, ciérrala por completo y ábrela de nuevo.
-- Esta versión de `firestore.rules` acepta tanto la app nueva como la vieja, así que publícala sin miedo.
