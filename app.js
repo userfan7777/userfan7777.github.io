@@ -1,12 +1,13 @@
 // ipher Chat — interfaz. Habla con un "backend" (Firebase en producción) a través de window.iniciarApp(backend).
 (function () {
   "use strict";
-  const VERSION = "2026-12-19.2";
+  const VERSION = "2026-12-19.3";
   const $ = id => document.getElementById(id);
   const S = { b: null, me: null, perfiles: {}, contactos: {}, chats: [], actual: null, msgs: [],
               unsubMsgs: null, unsubChats: null, unsubCont: null, enviando: false, conectado: false,
               presencia: {}, skew: 0, mostrarEstado: true, uidsPres: "", unsubPres: null, timerLatido: null, timerEstados: null, onVis: null,
-              visto: {}, prevUltimo: {}, chatsListos: false };
+              visto: {}, prevUltimo: {}, chatsListos: false,
+              recibo: {}, recibosOtro: {}, unsubRec: null, mostrarLeido: true, retardoRecibos: 400 };
   const EMOJIS = ["😀","😂","😊","😍","😎","🤔","😅","😭","🙏","👍","👏","🔥","❤️","🎉","💀","👀","✨","🤝","😴","🤯","😡","🥲","🫡","💪"];
 
   /* ---------- Utilidades ---------- */
@@ -70,6 +71,8 @@
   function limpiar() {
     [S.unsubMsgs, S.unsubChats, S.unsubCont].forEach(f => { if (f) f(); });
     S.unsubMsgs = S.unsubChats = S.unsubCont = null;
+    if (S.unsubRec) S.unsubRec(); S.unsubRec = null;
+    Object.keys(S.recibo).forEach(k => clearTimeout(S.recibo[k].t)); S.recibo = {}; S.recibosOtro = {};
     detenerPresencia();
     S.presencia = {}; S.visto = {}; S.prevUltimo = {}; S.chatsListos = false; S.skew = 0;
     document.title = "ipher Chat";
@@ -88,7 +91,7 @@
     S.me = { uid: user.uid, nombre: p.nombre || user.nombre, foto: p.foto !== undefined ? p.foto : user.foto, fotoGoogle: user.foto || "", email: user.email, llave: p.llave };
     S.perfiles[S.me.uid] = { nombre: S.me.nombre, foto: S.me.foto };
     $("miNombre").textContent = S.me.nombre; ponerAvatar($("miAv"), S.me.nombre, S.me.foto);
-    S.mostrarEstado = p.mostrarEstado !== false;
+    S.mostrarEstado = p.mostrarEstado !== false; S.mostrarLeido = p.mostrarLeido !== false;
     cargarVisto(); iniciarPresencia();
 
     if (S.unsubCont) S.unsubCont();
@@ -150,7 +153,10 @@
     cabecera(); claveUI(); renderLista(); cerrarMenu();
     $("msgs").textContent = ""; $("msgs").append(crear("div", "estado", "Cargando…"));
     S.b.getPerfil(c.otro).then(p => { if (p) { S.perfiles[c.otro] = p; if (S.actual && S.actual.id === c.id) { cabecera(); } renderLista(); } });
-    S.unsubMsgs = S.b.escucharMensajes(c.id, lista => { if (S.actual && S.actual.id === c.id) { S.msgs = lista.filter(m => !m.borrado); repintar(); } });
+    if (S.unsubRec) S.unsubRec();
+    S.recibosOtro = {};
+    S.unsubRec = S.b.escucharRecibos(c.id, c.otro, r => { if (S.actual && S.actual.id === c.id) { S.recibosOtro = r || {}; repintar(); } });
+    S.unsubMsgs = S.b.escucharMensajes(c.id, lista => { if (S.actual && S.actual.id === c.id) { S.msgs = lista.filter(m => !m.borrado); repintar(); alRecibir(c, S.msgs); } });
   }
 
   function descifrarMsg(m) {
@@ -183,7 +189,13 @@
     else if (d.estado === "fallo") b.append(crear("div", "cifmsg", "🔒 No se pudo descifrar: ¿llave equivocada?"));
     else if (d.estado === "img") b.append(contenedorImagen(m, d.id));
     else { const t = crear("div"); linkify(t, d.texto); b.append(t); }
-    b.append(crear("div", "meta", ((d.estado === "ok" || d.estado === "img") ? "🔒 " : "") + (m.editado ? "editado · " : "") + hora(m.ts)));
+    const meta = crear("div", "meta", ((d.estado === "ok" || d.estado === "img") ? "🔒 " : "") + (m.editado ? "editado · " : "") + hora(m.ts));
+    if (mio) {
+      const est = estadoEntrega(m);
+      const tk = crear("span", "tick " + est, est === "pendiente" ? "🕓" : (est === "enviado" ? "✓" : "✓✓"));
+      tk.title = TITULO_ESTADO[est]; meta.append(" ", tk);
+    }
+    b.append(meta);
     if (mio && (d.estado === "ok" || d.estado === "img")) {
       const mb = crear("button", "mb", "⋮"); mb.title = "Opciones del mensaje"; mb.setAttribute("aria-label", "Opciones del mensaje");
       mb.onclick = () => opcionesMensaje(m, d); b.classList.add("conmb"); b.append(mb);
@@ -352,6 +364,14 @@
     };
     lbl.append(chk, crear("span", null, "Mostrar cuando estoy en línea"));
     nodos.push(lbl, crear("p", "nota", "Solo lo ven las personas con las que ya tienes un chat."));
+
+    const lbl2 = crear("label", "whRow"); const chk2 = document.createElement("input"); chk2.type = "checkbox"; chk2.checked = S.mostrarLeido;
+    chk2.onchange = async () => {
+      try { await S.b.actualizarUsuario(S.me.uid, { mostrarLeido: chk2.checked }); S.mostrarLeido = chk2.checked; repintar(); toast(chk2.checked ? "Confirmación de lectura activada" : "Confirmación de lectura desactivada"); }
+      catch (e) { chk2.checked = S.mostrarLeido; toast(e.message, true); }
+    };
+    lbl2.append(chk2, crear("span", null, "Confirmación de lectura (palomitas azules)"));
+    nodos.push(lbl2, crear("p", "nota", "Si la desactivas, los demás no sabrán cuándo leíste sus mensajes y tú tampoco verás cuándo leen los tuyos (siguen viéndose las dos palomitas grises de “entregado”)."));
 
     nodos.push(crear("h3", null, "Notificaciones"));
     const perm = notifSoportadas() ? Notification.permission : "no";
@@ -666,6 +686,7 @@
       const prev = S.prevUltimo[c.id];
       S.prevUltimo[c.id] = c.ultimo;
       const ajeno = !!(c.ultimoDe && c.ultimoDe !== S.me.uid);
+      if (ajeno) marcarRecibo(c.id, c.ultimo, viendoChat(c) ? c.ultimo : 0);   // te llegó (y, si lo estás viendo, lo viste)
       if (viendoChat(c)) { marcarVisto(c); return; }
       if (S.chatsListos && ajeno && (prev === undefined || c.ultimo > prev)) notificar(c);   // mensaje nuevo en vivo
     });
@@ -673,7 +694,45 @@
     renderLista(); actualizarTitulo();
   }
   // Al volver a la ventana, el chat abierto cuenta como leído
-  window.addEventListener("focus", () => { if (S.me && S.actual) { marcarVisto(S.actual); renderLista(); actualizarTitulo(); } });
+  window.addEventListener("focus", () => { if (S.me && S.actual) { marcarVisto(S.actual); alRecibir(S.actual, S.msgs); renderLista(); actualizarTitulo(); } });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && S.me && S.actual) alRecibir(S.actual, S.msgs); });
+
+
+  /* ---------- Palomitas: enviado, entregado, visto ---------- */
+  // 🕓 sin confirmar · ✓ enviado · ✓✓ gris: le llegó · ✓✓ azul: lo vio
+  // Cada persona anota en `recibos/{su uid}` hasta qué mensaje le ha llegado ("entregado") y hasta cuál ha visto ("leido").
+  const TITULO_ESTADO = { pendiente: "Enviando…", enviado: "Enviado", entregado: "Entregado", leido: "Visto" };
+  function estadoEntrega(m) {
+    if (m.pendiente) return "pendiente";
+    const r = S.recibosOtro || {};
+    const leido = S.mostrarLeido && r.leido && r.leido >= m.ts;
+    const entregado = Math.max(r.entregado || 0, r.leido || 0) >= m.ts;
+    return leido ? "leido" : (entregado ? "entregado" : "enviado");
+  }
+  function marcarRecibo(chatId, entregado, leido) {
+    if (!S.me) return;
+    const r = S.recibo[chatId] || (S.recibo[chatId] = { enviado: { entregado: 0, leido: 0 }, nuevo: { entregado: 0, leido: 0 }, t: null });
+    if (entregado) r.nuevo.entregado = Math.max(r.nuevo.entregado, entregado);
+    if (leido && S.mostrarLeido) { r.nuevo.leido = Math.max(r.nuevo.leido, leido); r.nuevo.entregado = Math.max(r.nuevo.entregado, leido); }
+    if (r.t) return;
+    r.t = setTimeout(() => {   // junta ráfagas de mensajes en una sola escritura
+      r.t = null;
+      const d = {};
+      if (r.nuevo.entregado > r.enviado.entregado) d.entregado = r.nuevo.entregado;
+      if (r.nuevo.leido > r.enviado.leido) d.leido = r.nuevo.leido;
+      if (!S.me || !Object.keys(d).length) return;
+      Object.assign(r.enviado, d);
+      try { Promise.resolve(S.b.marcarRecibo(chatId, S.me.uid, d)).catch(() => {}); } catch (e) {}
+    }, S.retardoRecibos);
+  }
+  // Llegaron mensajes del otro al chat abierto: ya "le llegaron" a esta persona; si está mirando, además los vio
+  function alRecibir(c, lista) {
+    if (!S.me || !c) return;
+    const ajenos = (lista || []).filter(m => m.de !== S.me.uid && !m.pendiente);
+    if (!ajenos.length) return;
+    const max = Math.max.apply(null, ajenos.map(m => m.ts));
+    marcarRecibo(c.id, max, viendoChat(c) ? max : 0);
+  }
 
   /* ---------- Menú móvil ---------- */
   function cerrarMenu() { $("side").classList.remove("abierto"); $("velo").classList.remove("on"); }
@@ -730,6 +789,7 @@
 
   window.iniciarApp = function (backend, errorConfig, opciones) {
     S.b = backend;
+    if (opciones && opciones.retardoRecibos != null) S.retardoRecibos = opciones.retardoRecibos;
     $("versionTxt").textContent = "versión " + VERSION + (backend ? " · conexión " + (backend.version || "ANTIGUA: sube backend-firebase.js") : "");
     try { console.info("ipher Chat", VERSION, backend && backend.version); } catch (e) {}
     if (opciones && opciones.comprimir) comprimir = opciones.comprimir;

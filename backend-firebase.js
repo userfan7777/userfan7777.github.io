@@ -42,7 +42,7 @@ if (!configValida(firebaseConfig)) {
   let nombrePendiente = ""; // el nombre escrito al registrarse (onAuth se dispara antes de poder guardarlo en la cuenta)
 
   const backend = {
-    version: "2026-12-19.2",
+    version: "2026-12-19.3",
     onAuth(cb) {
       setPersistence(auth, browserLocalPersistence).catch(() => {});
       onAuthStateChanged(auth, u => cb(u ? { uid: u.uid, nombre: u.displayName || nombrePendiente || (u.email || "").split("@")[0], email: u.email || "", foto: u.photoURL || "" } : null));
@@ -123,9 +123,10 @@ if (!configValida(firebaseConfig)) {
     },
     escucharMensajes(chatId, cb) {
       const q = query(collection(db, "chats", chatId, "mensajes"), orderBy("ts"), limitToLast(200));
-      return onSnapshot(q, snap => cb(snap.docs.map(d => {
+      // includeMetadataChanges: avisa también cuando el servidor confirma el mensaje (reloj → ✓)
+      return onSnapshot(q, { includeMetadataChanges: true }, snap => cb(snap.docs.map(d => {
         const x = d.data({ serverTimestamps: "estimate" });
-        return { id: d.id, de: x.de, texto: x.texto, ts: ms(x.ts), editado: !!x.editado, borrado: !!x.borrado };
+        return { id: d.id, de: x.de, texto: x.texto, ts: ms(x.ts), editado: !!x.editado, borrado: !!x.borrado, pendiente: d.metadata.hasPendingWrites };
       })), () => cb([]));
     },
     async enviar(chatId, de, texto) {
@@ -146,6 +147,14 @@ if (!configValida(firebaseConfig)) {
     async borrarImagen(chatId, imgId) {
       try { await deleteDoc(doc(db, "chats", chatId, "imagenes", imgId)); } catch (e) { throw errorAmable(e, "borrar la imagen"); }
     },
+    // Palomitas: recibos de entrega y lectura (números = hora del último mensaje entregado / visto)
+    escucharRecibos(chatId, uid, cb) {
+      return onSnapshot(doc(db, "chats", chatId, "recibos", uid), snap => cb(snap.exists() ? snap.data() : null), () => cb(null));
+    },
+    async marcarRecibo(chatId, uid, datos) {
+      await setDoc(doc(db, "chats", chatId, "recibos", uid), datos, { merge: true });
+    },
+
     // Estado en línea
     async latido(uid, visible) {
       await setDoc(doc(db, "presencia", uid), { ts: serverTimestamp(), visible: !!visible });

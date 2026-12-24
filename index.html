@@ -139,6 +139,9 @@
   #cabEstado { font-size: 12px; color: var(--txt2); white-space: nowrap; } #cabEstado.on { color: #9be8c2; }
   .badge { flex: 0 0 auto; width: 11px; height: 11px; border-radius: 50%; background: #3ddc84; box-shadow: 0 0 0 2px rgba(61,220,132,.25); }
   .whRow { display: flex; align-items: center; gap: 8px; margin: 6px 0; font-size: 14px; }
+  .tick { margin-left: 4px; font-size: 12px; color: var(--txt2); letter-spacing: -3px; }
+  .tick.pendiente, .tick.enviado { letter-spacing: 0; }
+  .tick.leido { color: #53bdeb; }
 </style>
 </head>
 <body>
@@ -215,8 +218,8 @@
 <input type="file" id="fotoPerfil" accept="image/*" hidden>
 <div id="toast"></div>
 
-<script src="crypto.js?v=2026-12-19.2"></script>
-<script src="app.js?v=2026-12-19.2"></script>
-<script type="module" src="backend-firebase.js?v=2026-12-19.2"></script>
+<script src="crypto.js?v=2026-12-19.3"></script>
+<script src="app.js?v=2026-12-19.3"></script>
+<script type="module" src="backend-firebase.js?v=2026-12-19.3"></script>
 </body>
 </html>
